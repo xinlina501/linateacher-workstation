@@ -854,7 +854,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1232 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1233 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -922,7 +922,6 @@ VIEWS.students = {
       </select></div>
       <div class="field"><label>班级</label><select id="fClass">${classOptions("")}</select></div>
       <div class="field"><label>课时费（元/节）</label><input id="fPrice" type="number" min="0" step="0.01" placeholder="如 100 或 200"></div>
-      <div class="field"><label>交费日期</label><input id="fFee" type="date"></div>
       <div class="field"><label>剩余课时（欠费填负数，如 -2 表示欠 2 节）</label><input id="fRemain" type="number" min="-99" placeholder="如 20，欠 2 节填 -2"></div>
       <div class="btn-row" style="margin-top:12px;">
         <button class="btn pri" data-act="stuSave">保存</button>
@@ -979,7 +978,6 @@ function openStuForm(st) {
   $("#fStatus").value = st ? (st.status || "active") : "active";
   $("#fClass").innerHTML = classOptions(st ? st.classId : "");
   $("#fPrice").value = st && st.fee != null ? st.fee : 100;
-  $("#fFee").value = st ? st.feeDate : fmtDate(new Date());
   $("#fRemain").value = st ? st.remain : 20;
   $("#stuForm").classList.remove("hide");
   $("#fName").focus();
@@ -996,7 +994,6 @@ function saveStu() {
     status: $("#fStatus").value || "active",
     classId: $("#fClass").value,
     fee,
-    feeDate: $("#fFee").value || fmtDate(new Date()),
     remain
   };
   if (editId) {
@@ -1144,7 +1141,7 @@ function printPaySlip() {
 function openStuDetail(id) {
   const st = studentById(id);
   if (!st) return;
-  const mine = db.records.filter(r => r.sid === id).sort((a, b) => (b.makeDate || b.date).localeCompare(a.makeDate || a.date));
+  const mine = db.records.filter(r => r.sid === id).sort((a, b) => (a.makeDate || a.date).localeCompare(b.makeDate || b.date));
   const attend = mine.filter(r => r.status === "attend");
   const leave = mine.filter(r => r.status === "leave");
   const made = leave.filter(r => r.makeDate);
@@ -1169,7 +1166,7 @@ function openStuDetail(id) {
           <div>状态：<b style="color:var(--ink)">${statusOf(st).label}</b></div>
           <div>班级：<b style="color:var(--ink)">${esc(className(st.classId))}</b></div>
           <div>课时费：<b style="color:var(--ink)">¥${st.fee || 100}/节</b></div>
-          <div>交费日期：<b style="color:var(--ink)">${esc(st.feeDate || "—")}</b></div>
+          <div>最近交费：<b style="color:var(--ink)">${esc(pays.length ? pays.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")).slice(-1)[0].date : (st.feeDate || "—"))}</b></div>
           <div>请假 ${leave.length} 次 · 已补 ${made.length} 次 · <b style="color:var(--ink)">待补 ${todo.length} 次</b></div>
           ${st.remain < 0 ? `<div style="color:var(--red);font-weight:700;margin-top:4px;">🔴 已欠 ${-st.remain} 节课，记得提醒续费</div>` : ""}
         </div>
@@ -1204,26 +1201,29 @@ function openStuDetail(id) {
       </div>
       ${pays.length > 0 ? `<button class="btn full" data-act="paySlip" data-id="${st.id}" style="margin-top:8px;">🧾 查看 / 打印 ${esc(st.name)} 的交费单</button>` : ""}
 
-      <h4 class="sec-title">📅 每节课记录（共 ${mine.length} 条）</h4>
+      <h4 class="sec-title">📅 每节课记录（已上 ${chargedCnt} 课时 · 共 ${mine.length} 条）</h4>
       <div class="card" style="box-shadow:none;">
-        ${mine.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有点名记录</div>` : mine.map(r => {
+        ${mine.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有点名记录</div>` : (() => { let no = 0; return mine.map(r => {
           const isAttend = r.status === "attend";
           const isMade = r.status === "leave" && !!r.makeDate;
-          const tagCls = isAttend ? "ok" : (isMade ? "ok" : "info");
-          const tagTxt = isAttend ? "到课" : (isMade ? "已补课" : "请假");
-          const desc = isAttend ? "已扣 1 课时" : (isMade ? `补课 ${esc(r.makeDate)} · 已扣 1 课时` : "待补课 · 未扣课时");
+          const charged = isCharged(r);
+          if (charged) no++;
+          const tagCls = charged ? "ok" : "info";
+          const tagTxt = charged ? `第 ${no} 课时` : "请假";
+          const showDate = isMade ? r.makeDate : r.date;
+          const desc = isAttend ? "到课 · 已扣 1 课时" : (isMade ? `补课（原请假 ${esc(r.date)}）· 已扣 1 课时` : "待补课 · 未扣课时");
           const dateInp = isAttend ? "" : `<input type="date" class="make-date-inp" data-make-rec="${r.id}" value="${esc(r.makeDate || "")}" aria-label="补课日期" style="margin-top:6px;width:100%;max-width:190px;padding:6px 8px;font-size:12px;border:1px solid var(--pri-line);border-radius:8px;background:var(--bg);color:var(--ink);">`;
           return `<div class="rec-line">
             <span class="tag ${tagCls}">${tagTxt}</span>
             <div class="rd">
-              <b>${esc(r.date)}</b>
+              <b>${esc(showDate)}</b>
               <small>${desc}</small>
               ${dateInp}
             </div>
             <button class="edit-btn" data-act="recDel" data-rid="${r.id}" title="删除这条记录">🗑️</button>
           </div>`;
-        }).join("")}
-        ${mine.length > 0 ? `<div style="font-size:10.5px;color:var(--ink2);padding-top:8px;">请假记录在上方填「补课日期」即扣 1 课时，清空则退还；点 🗑️ 删除整条记录（已扣的会返还）</div>` : ""}
+        }).join(""); })()}
+        ${mine.length > 0 ? `<div style="font-size:10.5px;color:var(--ink2);padding-top:8px;">按上课时间从早到晚编号，「第 N 课时」就是已扣的第 N 节课；请假记录填「补课日期」即扣 1 课时，清空则退还；点 🗑️ 删除整条记录</div>` : ""}
       </div>
     </div>`;
   modal.classList.remove("hide");
@@ -1855,7 +1855,7 @@ VIEWS.settings = {
       <div class="set-body">
     <div class="card">
       <button class="btn full" data-act="go" data-go="students" style="margin-bottom:8px;">👥 去添加 / 编辑学员（${db.students.length} 人）</button>
-      <div class="muted">学员的姓名、班级、课时费、交费日期、剩余课时都在「学员」页维护</div>
+      <div class="muted">学员的姓名、班级、课时费、剩余课时都在「学员」页维护；交费日期和金额在课时明细的「＋ 记一笔交费」里填</div>
     </div>
       </div>
     </div>
