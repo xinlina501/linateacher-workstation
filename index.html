@@ -854,7 +854,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1234 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1235 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1023,13 +1023,29 @@ function savePay(sid) {
   if (isNaN(amount) || amount <= 0) { toast("请填写交费金额（大于 0）"); return; }
   if (hours < 0) { toast("购买课时不能为负数"); return; }
   if (!Array.isArray(st.payments)) st.payments = [];
-  st.payments.push({ id: uid(), date, amount, hours: noAdd ? 0 : hours, note, noAdd });
-  if (!noAdd && hours > 0) st.remain += hours;
+  const before = Number(st.remain) || 0;
+  const owedBefore = Math.max(0, -before);
+  st.payments.push({ id: uid(), date, amount, hours: noAdd ? 0 : hours, note, noAdd, owedBefore });
+  let msg;
+  if (!noAdd && hours > 0) {
+    /* 只累加课时：欠费先自动填平；提前交费时旧课时照常保留，绝不因交费日期扣减 */
+    st.remain = before + hours;
+    if (owedBefore > 0) {
+      const stillOwe = -st.remain;
+      msg = stillOwe > 0
+        ? `已抵欠 ${Math.min(owedBefore, hours)} 节，仍欠 ${stillOwe} 节`
+        : `已补齐欠的 ${owedBefore} 节，本次购 ${hours} 节，现剩 ${st.remain} 节`;
+    } else {
+      msg = `已累加 ${hours} 节（原 ${before} 节保留），现共 ${st.remain} 节`;
+    }
+  } else {
+    msg = `已记录 ${date} 交费 ¥${amount}（仅补记，不增减课时）`;
+  }
   if (!st.feeDate || date > st.feeDate) st.feeDate = date;
   payFormOpen = false;
   save();
   openStuDetail(sid);
-  toast(`已记录 ${date} 交费 ¥${amount}${!noAdd && hours > 0 ? "，剩余课时 +" + hours : ""} ✅`);
+  toast(msg + " ✅");
 }
 function delPay(sid, pid) {
   const st = studentById(sid);
@@ -1117,7 +1133,7 @@ function openPaySlip(sid) {
               <span style="margin-left:auto;color:var(--red);font-weight:700;font-size:14px;">¥${p.amount}</span>
             </div>
             <div style="font-size:12px;color:var(--ink2);margin-top:5px;">
-              ${p.hours && !p.noAdd ? `<b style="color:var(--ink)">交费 ${p.hours} 节课</b>` : "仅记金额"}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}
+              ${p.hours && !p.noAdd ? `<b style="color:var(--ink)">交费 ${p.hours} 节课</b>` : "仅记金额"}${p.owedBefore > 0 ? ` · <span style="color:var(--red)">补齐欠 ${p.owedBefore} 节</span>` : ""}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}
             </div>
           </div>`).join("")}
       </div>
@@ -1186,6 +1202,9 @@ function openStuDetail(id) {
 
       <h4 class="sec-title">💰 交费记录（${pays.length} 次）</h4>
       ${payFormOpen ? `
+      <div style="font-size:11.5px;line-height:1.7;color:var(--ink2);background:var(--pri-soft);border-radius:10px;padding:8px 10px;margin-bottom:8px;">
+        ${st.remain < 0 ? `🔴 当前欠 <b style="color:var(--red)">${-st.remain}</b> 节，本次交费会<b style="color:var(--ink)">先自动补齐欠费</b>，再增加剩余课时` : `当前剩 <b style="color:var(--ink)">${st.remain}</b> 节：交费只会累加课时，之前没用完的课时会保留，<b style="color:var(--ink)">不会因交费日期提前被扣掉</b>`}
+      </div>
       <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:8px;">
         <div class="inline">
           <div class="field" style="flex:1;"><label>交费日期</label><input id="payDate" type="date" value="${fmtDate(new Date())}"></div>
@@ -1207,7 +1226,7 @@ function openStuDetail(id) {
         ${pays.slice().sort((a, b) => (a.date || "").localeCompare(b.date || "")).map((p, i) => `
           <div class="rec-line">
             <span class="tag soft">第 ${i + 1} 次</span>
-            <div class="rd"><b>${esc(p.date)} · <span style="color:var(--red);">¥${p.amount}</span></b><small>${p.hours && !p.noAdd ? "交费 " + p.hours + " 节课" : "仅记金额"}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}</small></div>
+            <div class="rd"><b>${esc(p.date)} · <span style="color:var(--red);">¥${p.amount}</span></b><small>${p.hours && !p.noAdd ? "交费 " + p.hours + " 节课" : "仅记金额"}${p.owedBefore > 0 ? " · 补齐欠 " + p.owedBefore + " 节" : ""}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}</small></div>
             <button class="edit-btn" data-act="payDel" data-sid="${st.id}" data-pid="${p.id}" title="删除这笔交费">🗑️</button>
           </div>`).join("")}`}
       </div>
