@@ -854,7 +854,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1233 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1234 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1149,6 +1149,18 @@ function openStuDetail(id) {
   const chargedCnt = mine.filter(isCharged).length;
 
   const pays = payList(st);
+  /* 按交费分「期」：每笔实际购课的交费开启一期，每期从第 1 课时重新编号 */
+  const effDate = r => (r.status === "leave" && r.makeDate) ? r.makeDate : r.date;
+  const sortedPays = pays.filter(p => !p.noAdd).slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const periods = sortedPays.length
+    ? sortedPays.map((p, i) => ({ no: i + 1, date: p.date || "", hours: Number(p.hours) || 0 }))
+    : [{ no: 1, date: "", hours: 0 }];
+  const periodOf = r => {
+    const d = effDate(r) || "";
+    let idx = 0;
+    periods.forEach((p, i) => { if (p.date && d >= p.date) idx = i; });
+    return idx;
+  };
   const modal = $("#modal");
   modal.innerHTML = `
     <div class="modal-sheet">
@@ -1201,29 +1213,40 @@ function openStuDetail(id) {
       </div>
       ${pays.length > 0 ? `<button class="btn full" data-act="paySlip" data-id="${st.id}" style="margin-top:8px;">🧾 查看 / 打印 ${esc(st.name)} 的交费单</button>` : ""}
 
-      <h4 class="sec-title">📅 每节课记录（已上 ${chargedCnt} 课时 · 共 ${mine.length} 条）</h4>
+      <h4 class="sec-title">📅 每期上课记录（共 ${periods.length} 期 · 已上 ${chargedCnt} 课时 · 共 ${mine.length} 条）</h4>
       <div class="card" style="box-shadow:none;">
-        ${mine.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有点名记录</div>` : (() => { let no = 0; return mine.map(r => {
-          const isAttend = r.status === "attend";
-          const isMade = r.status === "leave" && !!r.makeDate;
-          const charged = isCharged(r);
-          if (charged) no++;
-          const tagCls = charged ? "ok" : "info";
-          const tagTxt = charged ? `第 ${no} 课时` : "请假";
-          const showDate = isMade ? r.makeDate : r.date;
-          const desc = isAttend ? "到课 · 已扣 1 课时" : (isMade ? `补课（原请假 ${esc(r.date)}）· 已扣 1 课时` : "待补课 · 未扣课时");
-          const dateInp = isAttend ? "" : `<input type="date" class="make-date-inp" data-make-rec="${r.id}" value="${esc(r.makeDate || "")}" aria-label="补课日期" style="margin-top:6px;width:100%;max-width:190px;padding:6px 8px;font-size:12px;border:1px solid var(--pri-line);border-radius:8px;background:var(--bg);color:var(--ink);">`;
-          return `<div class="rec-line">
-            <span class="tag ${tagCls}">${tagTxt}</span>
-            <div class="rd">
-              <b>${esc(showDate)}</b>
-              <small>${desc}</small>
-              ${dateInp}
+        ${mine.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有点名记录</div>` : periods.map((p, pi) => {
+          const rows = mine.filter(r => periodOf(r) === pi);
+          let no = 0;
+          const lines = rows.map(r => {
+            const isAttend = r.status === "attend";
+            const isMade = r.status === "leave" && !!r.makeDate;
+            const charged = isCharged(r);
+            if (charged) no++;
+            const tagCls = charged ? "ok" : "info";
+            const tagTxt = charged ? `第 ${no} 课时` : "请假";
+            const showDate = isMade ? r.makeDate : r.date;
+            const desc = isAttend ? "到课 · 已扣 1 课时" : (isMade ? `补课（原请假 ${esc(r.date)}）· 已扣 1 课时` : "待补课 · 未扣课时");
+            const dateInp = isAttend ? "" : `<input type="date" class="make-date-inp" data-make-rec="${r.id}" value="${esc(r.makeDate || "")}" aria-label="补课日期" style="margin-top:6px;width:100%;max-width:190px;padding:6px 8px;font-size:12px;border:1px solid var(--pri-line);border-radius:8px;background:var(--bg);color:var(--ink);">`;
+            return `<div class="rec-line">
+              <span class="tag ${tagCls}">${tagTxt}</span>
+              <div class="rd">
+                <b>${esc(showDate)}</b>
+                <small>${desc}</small>
+                ${dateInp}
+              </div>
+              <button class="edit-btn" data-act="recDel" data-rid="${r.id}" title="删除这条记录">🗑️</button>
+            </div>`;
+          }).join("");
+          return `<div style="margin-top:${pi ? 12 : 0}px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;background:var(--pri-soft);font-size:12px;">
+              <b style="color:var(--ink);">第 ${p.no} 期${p.date ? " · " + esc(p.date) + " 交费" : ""}</b>
+              <span class="tag ${p.hours && no > p.hours ? "warn" : "soft"}">${p.hours ? `购 ${p.hours} 节 · 已上 ${no} 节` : `已上 ${no} 节`}</span>
             </div>
-            <button class="edit-btn" data-act="recDel" data-rid="${r.id}" title="删除这条记录">🗑️</button>
+            ${lines || `<div class="muted" style="padding:8px 4px;">本期暂无上课记录</div>`}
           </div>`;
-        }).join(""); })()}
-        ${mine.length > 0 ? `<div style="font-size:10.5px;color:var(--ink2);padding-top:8px;">按上课时间从早到晚编号，「第 N 课时」就是已扣的第 N 节课；请假记录填「补课日期」即扣 1 课时，清空则退还；点 🗑️ 删除整条记录</div>` : ""}
+        }).join("")}
+        ${mine.length > 0 ? `<div style="font-size:10.5px;color:var(--ink2);padding-top:8px;">按交费分「期」，每期从第 1 课时重新编号；「购 N 节 · 已上 M 节」写清本期进度。请假填「补课日期」才扣 1 课时，点 🗑️ 删除整条记录</div>` : ""}
       </div>
     </div>`;
   modal.classList.remove("hide");
