@@ -285,6 +285,17 @@
     max-height:86vh;overflow:auto;
   }
   .ms-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;}
+  /* 打印单个小朋友交费单：只打印这张单子 */
+  @media print{
+    body.printing > *:not(#modal){display:none!important;}
+    body.printing #modal{position:static!important;background:none!important;display:block!important;z-index:auto!important;}
+    body.printing #modal .modal-sheet{box-shadow:none!important;border-radius:0!important;max-height:none!important;overflow:visible!important;padding:0!important;max-width:none!important;}
+    body.printing .no-print{display:none!important;}
+    body.printing .pay-slip{color:#000!important;}
+    body.printing .pay-slip .ps-row{break-inside:avoid;}
+    @page{margin:14mm;}
+  }
+
   .ms-head h3{margin:0;font-size:16px;}
   .detail-stat{display:flex;gap:9px;margin-bottom:14px;}
   .detail-stat > div{flex:1;background:var(--pri-soft);border-radius:12px;padding:10px 11px;text-align:center;}
@@ -843,7 +854,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1231 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1232 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1043,25 +1054,23 @@ function allPaymentRows(ym) {
   }));
   return rows.sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
 }
-function openAllPayments(ym) {
-  const month = ym !== undefined ? ym : "";
-  const rows = allPaymentRows(month);
-  const total = rows.reduce((s, p) => s + p.amount, 0);
-  const hours = rows.reduce((s, p) => s + p.hours, 0);
+function openAllPayments() {
+  const list = db.students.map(st => {
+    const pays = payList(st);
+    return { st, pays, total: pays.reduce((s, p) => s + (Number(p.amount) || 0), 0),
+      hours: pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0) };
+  }).filter(x => x.pays.length > 0).sort((a, b) => a.st.name.localeCompare(b.st.name));
   const modal = $("#modal");
   modal.innerHTML = `
     <div class="modal-sheet">
-      <div class="ms-head"><h3>💰 交费记录（${rows.length} 笔）</h3><button class="del-x" data-act="modalClose">✕</button></div>
-      <div class="inline" style="margin-bottom:10px;">
-        <div class="field" style="flex:1;"><label>按月份筛选</label><input id="allPayMonth" type="month" value="${month}"></div>
-        <div class="field" style="flex:1;"><label>&nbsp;</label><button class="btn" data-act="payExport">📄 导出 CSV</button></div>
-      </div>
-      <div class="muted" style="margin-bottom:8px;">共 ${rows.length} 笔 · 合计 ¥${total} · 购课 ${hours} 节${month ? "（" + month + "）" : "（全部）"}</div>
+      <div class="ms-head"><h3>💰 小朋友交费单（${list.length} 人）</h3><button class="del-x" data-act="modalClose">✕</button></div>
+      <div class="muted" style="margin-bottom:10px;line-height:1.6;">点一个小朋友的名字，就能直接看 / 打印他一个人的交费单，不用导出文件</div>
       <div class="card" style="box-shadow:none;">
-        ${rows.length === 0 ? `<div class="empty" style="box-shadow:none;">${month ? "该月份暂无交费记录" : "还没有交费记录，去某个学员的课时明细里「＋ 记一笔交费」"}</div>` : rows.map(p => `
-          <div class="li" data-act="payStu" data-id="${p.sid}" style="cursor:pointer;">
-            <span class="av">${esc(p.name.slice(0, 1))}</span>
-            <div class="li-main"><b>${esc(p.name)} <span style="color:var(--red);font-weight:700;">¥${p.amount}</span></b><small>${esc(p.date)} · ${esc(p.cls || "未分班")}${p.hours ? " · " + p.hours + " 课时" : ""}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}</small></div>
+        ${list.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有交费记录，去某个学员的课时明细里「＋ 记一笔交费」</div>` : list.map(x => `
+          <div class="li" data-act="paySlip" data-id="${x.st.id}" style="cursor:pointer;">
+            <span class="av">${esc(x.st.name.slice(0, 1))}</span>
+            <div class="li-main"><b>${esc(x.st.name)} <span style="color:var(--red);font-weight:700;">¥${x.total}</span></b><small>${esc(className(x.st.classId) || "未分班")} · 共交 ${x.pays.length} 次 · 购课 ${x.hours} 节</small></div>
+            <span class="tag soft">查看 ›</span>
           </div>`).join("")}
       </div>
     </div>`;
@@ -1079,6 +1088,59 @@ function exportPaymentsCsv() {
   toast("已导出交费记录 📄");
 }
 
+/* 单个小朋友的交费单：点开就能看，可直接打印，不导出文件 */
+function openPaySlip(sid) {
+  const st = studentById(sid);
+  if (!st) return;
+  const pays = payList(st).slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const total = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const hours = pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0);
+  const modal = $("#modal");
+  modal.innerHTML = `
+    <div class="modal-sheet pay-slip">
+      <div class="ms-head">
+        <h3>🧾 ${esc(st.name)} · 交费单</h3>
+        <button class="del-x no-print" data-act="modalClose">✕</button>
+      </div>
+      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:12px;">
+        <div style="font-size:12.5px;color:var(--ink2);line-height:1.9;">
+          <div>学员：<b style="color:var(--ink);font-size:14px;">${esc(st.name)}</b></div>
+          <div>班级：<b style="color:var(--ink)">${esc(className(st.classId) || "未分班")}</b></div>
+          <div>课时费：<b style="color:var(--ink)">¥${st.fee || 100}/节</b></div>
+          <div>当前课时：<b style="color:${st.remain < 0 ? "var(--red)" : "var(--ink)"}">${st.remain < 0 ? "欠 " + (-st.remain) + " 节" : "剩 " + st.remain + " 节"}</b></div>
+        </div>
+      </div>
+      <h4 class="sec-title">💰 交费明细（共 ${pays.length} 次）</h4>
+      <div class="card" style="box-shadow:none;">
+        ${pays.length === 0 ? `<div class="empty" style="box-shadow:none;">这位学员还没有交费记录</div>` : pays.map((p, i) => `
+          <div class="ps-row" style="padding:10px 0;border-bottom:1px solid var(--pri-line);">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="tag ok">第 ${i + 1} 次</span>
+              <b style="font-size:14px;">${esc(p.date)}</b>
+              <span style="margin-left:auto;color:var(--red);font-weight:700;font-size:14px;">¥${p.amount}</span>
+            </div>
+            <div style="font-size:12px;color:var(--ink2);margin-top:5px;">
+              ${p.hours && !p.noAdd ? `<b style="color:var(--ink)">交费 ${p.hours} 节课</b>` : "仅记金额"}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}
+            </div>
+          </div>`).join("")}
+      </div>
+      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-top:10px;">
+        <div style="font-size:12.5px;line-height:1.9;color:var(--ink2);">
+          <div>共交 <b style="color:var(--ink)">${pays.length}</b> 次 · 合计 <b style="color:var(--red);font-size:14px;">¥${total}</b> · 共购 <b style="color:var(--ink)">${hours}</b> 节课</div>
+        </div>
+      </div>
+      <div class="btn-row no-print" style="margin-top:14px;">
+        <button class="btn pri" data-act="paySlipPrint">🖨️ 打印这张单子</button>
+        <button class="btn" data-act="modalClose">关闭</button>
+      </div>
+    </div>`;
+  modal.classList.remove("hide");
+}
+function printPaySlip() {
+  document.body.classList.add("printing");
+  setTimeout(() => { try { window.print(); } catch (e) {} }, 80);
+  setTimeout(() => document.body.classList.remove("printing"), 1500);
+}
 function openStuDetail(id) {
   const st = studentById(id);
   if (!st) return;
@@ -1113,7 +1175,7 @@ function openStuDetail(id) {
         </div>
       </div>
 
-      <h4 class="sec-title">💰 交费记录（${pays.length} 笔）</h4>
+      <h4 class="sec-title">💰 交费记录（${pays.length} 次）</h4>
       ${payFormOpen ? `
       <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:8px;">
         <div class="inline">
@@ -1121,7 +1183,7 @@ function openStuDetail(id) {
           <div class="field" style="flex:1;"><label>金额（元）</label><input id="payAmount" type="number" min="0.01" step="0.01" placeholder="如 1000"></div>
         </div>
         <div class="inline">
-          <div class="field" style="flex:1;"><label>购买课时（节）</label><input id="payHours" type="number" min="0" placeholder="如 10，自动加到剩余课时"></div>
+          <div class="field" style="flex:1;"><label>交费课时（节）</label><input id="payHours" type="number" min="0" placeholder="如 26，自动加到剩余课时"></div>
           <div class="field" style="flex:1;"><label>备注（选填）</label><input id="payNote" type="text" placeholder="如 微信转账"></div>
         </div>
         <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink2);margin:4px 0 8px;"><input id="payNoAdd" type="checkbox"> 仅补记历史交费，不增加剩余课时（补录旧账时勾选）</label>
@@ -1132,14 +1194,15 @@ function openStuDetail(id) {
       </div>` : `<button class="btn full" data-act="payForm" data-sid="${st.id}" style="margin-bottom:8px;">＋ 记一笔交费</button>`}
       <div class="card" style="box-shadow:none;">
         ${pays.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有交费记录，点上方「＋ 记一笔交费」<br>以前交过的钱也可以按当时日期补记</div>` : `
-        <div class="muted" style="margin-bottom:8px;">共 ${pays.length} 笔 · 合计 ¥${pays.reduce((s, p) => s + (Number(p.amount) || 0), 0)} · 购课 ${pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0)} 节</div>
-        ${pays.slice().sort((a, b) => (b.date || "").localeCompare(a.date || "")).map(p => `
+        <div class="muted" style="margin-bottom:8px;">共 ${pays.length} 次 · 合计 ¥${pays.reduce((s, p) => s + (Number(p.amount) || 0), 0)} · 共 ${pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0)} 节课</div>
+        ${pays.slice().sort((a, b) => (a.date || "").localeCompare(b.date || "")).map((p, i) => `
           <div class="rec-line">
-            <span class="tag ok">¥${p.amount}</span>
-            <div class="rd"><b>${esc(p.date)}</b><small>${p.hours && !p.noAdd ? "购 " + p.hours + " 课时" : "仅记金额"}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}</small></div>
+            <span class="tag soft">第 ${i + 1} 次</span>
+            <div class="rd"><b>${esc(p.date)} · <span style="color:var(--red);">¥${p.amount}</span></b><small>${p.hours && !p.noAdd ? "交费 " + p.hours + " 节课" : "仅记金额"}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}</small></div>
             <button class="edit-btn" data-act="payDel" data-sid="${st.id}" data-pid="${p.id}" title="删除这笔交费">🗑️</button>
           </div>`).join("")}`}
       </div>
+      ${pays.length > 0 ? `<button class="btn full" data-act="paySlip" data-id="${st.id}" style="margin-top:8px;">🧾 查看 / 打印 ${esc(st.name)} 的交费单</button>` : ""}
 
       <h4 class="sec-title">📅 每节课记录（共 ${mine.length} 条）</h4>
       <div class="card" style="box-shadow:none;">
@@ -1241,10 +1304,10 @@ $("#modal").addEventListener("click", e => {
   if (paySave) { savePay(paySave.dataset.sid); return; }
   const payDel = e.target.closest('[data-act="payDel"]');
   if (payDel) { delPay(payDel.dataset.sid, payDel.dataset.pid); return; }
-  const payStu = e.target.closest('[data-act="payStu"]');
-  if (payStu) { openStuDetail(payStu.dataset.id); return; }
-  const payExp = e.target.closest('[data-act="payExport"]');
-  if (payExp) { exportPaymentsCsv(); return; }
+  const paySlip = e.target.closest('[data-act="paySlip"]');
+  if (paySlip) { openPaySlip(paySlip.dataset.id); return; }
+  const paySlipPrint = e.target.closest('[data-act="paySlipPrint"]');
+  if (paySlipPrint) { printPaySlip(); return; }
   const warnStu = e.target.closest('[data-act="warnStu"]');
   if (warnStu) { openStuDetail(warnStu.dataset.id); return; }
   const setEl = e.target.closest('[data-act="clsSet"]');
@@ -1925,7 +1988,7 @@ VIEWS.settings = {
       </button>
       <div class="set-body">
     <div class="card">
-      <button class="btn full pri" data-act="allPayments" style="margin-bottom:10px;">💰 查看全部交费记录</button>
+      <button class="btn full pri" data-act="allPayments" style="margin-bottom:10px;">💰 查看 / 打印小朋友交费单</button>
       <button class="btn full" data-act="allRecords" style="margin-bottom:10px;">📜 查看历史点名记录（含已删除学员）</button>
       <div class="field"><label>导出月份</label><input id="expMonth" type="month" value="${sumMonth}"></div>
       <div class="btn-row" style="margin-bottom:12px;">
