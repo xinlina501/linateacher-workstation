@@ -854,7 +854,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1235 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1236 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1490,9 +1490,31 @@ function rcSave() {
 let lsMode = "class";   // class 按班级 / student 按学员（一对一）
 let lsClass = "";       // 按班级时选中的班
 let lsStu = "";         // 按学员时选中的一对一学员
+let lsFolder = "";      // 当前展开的课堂记录文件夹（一次展开一个）
+function toggleLessonFolder(key) {
+  lsFolder = (lsFolder === key) ? "" : key;
+  document.querySelectorAll(".set-group[data-folder]").forEach(g => g.classList.toggle("open", g.dataset.folder === lsFolder));
+}
 VIEWS.lessons = {
   html() {
     const list = db.lessons.slice().sort((a, b) => b.date.localeCompare(a.date));
+    /* 按班 / 一对一学员分成「文件夹」，点开一个班即看它的完整记录 */
+    const groups = {};
+    list.forEach(l => {
+      const key = l.sid ? ("s:" + l.sid) : ("c:" + (l.classId || "__none"));
+      if (!groups[key]) {
+        const st = l.sid ? studentById(l.sid) : null;
+        groups[key] = {
+          key,
+          one: !!l.sid,
+          name: l.sid ? (st ? st.name : (l.sname || "学员（已删除）")) : (l.classId ? className(l.classId) : "未分班"),
+          items: [],
+          latest: l.date
+        };
+      }
+      groups[key].items.push(l);
+    });
+    const folders = Object.values(groups).sort((a, b) => (b.latest || "").localeCompare(a.latest || "") || a.name.localeCompare(b.name));
     let selectorHtml = "", hint = "", last = null;
     if (lsMode === "student") {
       // 选中一对一学员：沿用上次；否则取该学员最近一条；再否则第一个一对一学员
@@ -1539,20 +1561,28 @@ VIEWS.lessons = {
       </div>
     </div>
 
-    <h4 class="sec-title">📒 历史记录（${list.length}）</h4>
-    ${list.length === 0 ? `<div class="empty">还没有课堂记录</div>` : `
-    <div class="card">
-      ${list.map(l => `
-        <div class="li">
-          <span class="av">🎼</span>
-          <div class="li-main">
-            <b>${esc(l.date)} · ${esc(lessonOwner(l))}</b>
-            <small>基本功：${esc(l.basics || "—")}｜教材：${esc(l.book || "—")}｜曲目：${esc(l.songs || "—")}${l.note ? "｜" + esc(l.note) : ""}</small>
-          </div>
-          <button class="chip-btn" data-act="lsEdit" data-id="${l.id}">✏️ 改</button>
-          <button class="del-x" data-act="lsDel" data-id="${l.id}">🗑</button>
-        </div>`).join("")}
-    </div>`}`;
+    <h4 class="sec-title">📂 班级文件夹（${folders.length} 个 · ${list.length} 节课）</h4>
+    <div class="muted" style="margin:0 0 10px;">点开一个班，就能看到这个班的全部上课记录</div>
+    ${folders.length === 0 ? `<div class="empty">还没有课堂记录</div>` : folders.map(f => `
+      <div class="set-group" data-folder="${esc(f.key)}">
+        <button class="set-head" data-act="lsFolder" data-key="${esc(f.key)}">
+          <span class="st-ic">${f.one ? "👦" : "📁"}</span>
+          <span class="st-tx"><b>${esc(f.name)}</b><small>${f.items.length} 节课 · 最近 ${esc(f.latest)}</small></span>
+          <span class="st-ar">›</span>
+        </button>
+        <div class="set-body">
+          ${f.items.map(l => `
+            <div class="li">
+              <span class="av">🎼</span>
+              <div class="li-main">
+                <b>${esc(l.date)}</b>
+                <small>基本功：${esc(l.basics || "—")}｜教材：${esc(l.book || "—")}｜曲目：${esc(l.songs || "—")}${l.note ? "｜" + esc(l.note) : ""}</small>
+              </div>
+              <button class="chip-btn" data-act="lsEdit" data-id="${l.id}">✏️ 改</button>
+              <button class="del-x" data-act="lsDel" data-id="${l.id}">🗑</button>
+            </div>`).join("")}
+        </div>
+      </div>`).join("")}`;
   },
   bind() {
     if (lsMode === "student") {
@@ -1562,6 +1592,7 @@ VIEWS.lessons = {
       const el = $("#lsClass");
       if (el) el.addEventListener("change", e => { lsClass = e.target.value; show("lessons"); });
     }
+    document.querySelectorAll(".set-group[data-folder]").forEach(g => g.classList.toggle("open", g.dataset.folder === lsFolder));
   }
 };
 
@@ -2381,6 +2412,7 @@ content.addEventListener("click", e => {
 
     /* 课堂 */
     case "lsMode": lsMode = el.dataset.mode; show("lessons"); break;
+    case "lsFolder": toggleLessonFolder(el.dataset.key); break;
     case "lsSave": lsSave(); break;
     case "lsClear": lsClear(); break;
     case "lsEdit": openLessonEdit(id); break;
