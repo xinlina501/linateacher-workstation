@@ -735,15 +735,30 @@ async function cloudPush(silent) {
     const api = "https://api.github.com/repos/" + c.owner + "/" + c.repo + "/contents/" + c.path;
     const hdr = { "Authorization": "token " + c.token, "Accept": "application/vnd.github+json" };
     let sha = "";
-    const g = await fetch(api + "?ref=" + encodeURIComponent(c.branch), { headers: hdr });
+    const g = await fetch(api + "?ref=" + encodeURIComponent(c.branch) + "&_t=" + Date.now(), { headers: hdr, cache: "no-store" });
     if (g.ok) { const gj = await g.json(); sha = gj.sha || ""; }
     else if (g.status !== 404) throw new Error("读取云端失败(" + g.status + ")");
     const ts = Date.now();
     const enc = await cloudEncrypt(JSON.stringify(db), c.pass);
     const body = { message: "工作台云同步 " + new Date().toLocaleString("zh-CN"), content: bytesToB64(new TextEncoder().encode(JSON.stringify({ v: 1, ts, enc }))), branch: c.branch };
     if (sha) body.sha = sha;
-    const p = await fetch(api, { method: "PUT", headers: Object.assign({ "Content-Type": "application/json" }, hdr), body: JSON.stringify(body) });
-    if (!p.ok) { const pe = await p.json().catch(() => ({})); throw new Error(pe.message || ("上传失败(" + p.status + ")")); }
+    const putHdr = Object.assign({ "Content-Type": "application/json" }, hdr);
+    let p = await fetch(api, { method: "PUT", headers: putHdr, body: JSON.stringify(body) });
+    if (p.status === 409) {
+      /* 云端文件被别处更新过：重新取最新 sha 再试一次 */
+      const g2 = await fetch(api + "?ref=" + encodeURIComponent(c.branch) + "&_t=" + (Date.now() + 1), { headers: hdr, cache: "no-store" });
+      if (g2.ok) {
+        const gj2 = await g2.json();
+        if (gj2.sha) { body.sha = gj2.sha; p = await fetch(api, { method: "PUT", headers: putHdr, body: JSON.stringify(body) }); }
+      }
+    }
+    if (!p.ok) {
+      const pe = await p.json().catch(() => ({}));
+      const em = String(pe.message || "");
+      throw new Error((p.status === 409 || /does not match|sha/i.test(em))
+        ? "云端已有更新，请点「⬇️ 从云端恢复」后再上传"
+        : (em || ("上传失败(" + p.status + ")")));
+    }
     c.ts = ts; cloudSaveCfg(c); CLOUD_CFG = c;
     if (typeof cloudStatusRefresh === "function") cloudStatusRefresh();
     if (!silent) toast("已上传到云端 ✅");
@@ -760,7 +775,7 @@ async function cloudPull(manual) {
   cloudBusy = true;
   try {
     const api = "https://api.github.com/repos/" + c.owner + "/" + c.repo + "/contents/" + c.path;
-    const g = await fetch(api + "?ref=" + encodeURIComponent(c.branch), { headers: { "Authorization": "token " + c.token, "Accept": "application/vnd.github+json" } });
+    const g = await fetch(api + "?ref=" + encodeURIComponent(c.branch) + "&_t=" + Date.now(), { headers: { "Authorization": "token " + c.token, "Accept": "application/vnd.github+json" }, cache: "no-store" });
     if (g.status === 404) { if (manual) toast("云端还没有数据，请先点「上传到云端」"); return; }
     if (!g.ok) throw new Error("读取云端失败(" + g.status + ")");
     const gj = await g.json();
@@ -871,7 +886,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1238 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1239 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1038,7 +1053,8 @@ function savePay(sid, pid) {
   const amount = parseFloat(($("#payAmount") || {}).value);
   const hours = parseInt(($("#payHours") || {}).value, 10) || 0;
   const note = (($("#payNote") || {}).value || "").trim();
-  const noAdd = !!($("#payNoAdd") && $("#payNoAdd").checked);
+  /* 填了交费课时(>0)就一定是正式购课，避免编辑补录时旧勾把课时清零 */
+  const noAdd = hours > 0 ? false : !!($("#payNoAdd") && $("#payNoAdd").checked);
   if (isNaN(amount) || amount <= 0) { toast("请填写交费金额（大于 0）"); return; }
   if (hours < 0) { toast("购买课时不能为负数"); return; }
   if (!Array.isArray(st.payments)) st.payments = [];
@@ -1225,11 +1241,11 @@ function openStuDetail(id) {
   const pfAmount = editPay ? (editPay.amount || "") : "";
   const pfHours = editPay ? ((editPay.hours && !editPay.noAdd) ? editPay.hours : "") : "";
   const pfNote = editPay ? (editPay.note || "") : "";
-  const pfNoAdd = editPay ? !!editPay.noAdd : false;
+  const pfNoAdd = false; /* 编辑时一律不预勾「仅补记」，避免填了课时却不生效 */
   const pfSync = editPay ? (!editPay.noAdd && Number(editPay.hours) > 0) : false;
   const payFormHtml = payFormOpen ? `
       <div style="font-size:11.5px;line-height:1.7;color:var(--ink2);background:var(--pri-soft);border-radius:10px;padding:8px 10px;margin-bottom:8px;">
-        ${editPay ? `✏️ 正在修改 <b style="color:var(--ink)">${esc(editPay.date)}</b> 这笔交费；只补填课时用于按期分开时，不用勾选下面的「同时增减剩余课时」` : (st.remain < 0 ? `🔴 当前欠 <b style="color:var(--red)">${-st.remain}</b> 节，本次交费会<b style="color:var(--ink)">先自动补齐欠费</b>，再增加剩余课时` : `当前剩 <b style="color:var(--ink)">${st.remain}</b> 节：交费只会累加课时，之前没用完的课时会保留，<b style="color:var(--ink)">不会因交费日期提前被扣掉</b>`)}
+        ${editPay ? `✏️ 正在修改 <b style="color:var(--ink)">${esc(editPay.date)}</b> 这笔交费；只要填上「交费课时」就会按期分开，不用勾选下面的「同时增减剩余课时」（避免重复加课时）` : (st.remain < 0 ? `🔴 当前欠 <b style="color:var(--red)">${-st.remain}</b> 节，本次交费会<b style="color:var(--ink)">先自动补齐欠费</b>，再增加剩余课时` : `当前剩 <b style="color:var(--ink)">${st.remain}</b> 节：交费只会累加课时，之前没用完的课时会保留，<b style="color:var(--ink)">不会因交费日期提前被扣掉</b>`)}
       </div>
       <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:8px;">
         <div class="inline">
