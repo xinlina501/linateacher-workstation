@@ -871,7 +871,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1237 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1238 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1029,9 +1029,9 @@ function saveStu() {
 
 /* 学员课时明细：单独调出 */
 /* ---------- 交费记录（每笔金额、日期、课时都留档） ---------- */
-let payFormOpen = false;
+let payFormOpen = false, payEditPid = "";
 const payList = st => (st && Array.isArray(st.payments)) ? st.payments : [];
-function savePay(sid) {
+function savePay(sid, pid) {
   const st = studentById(sid);
   if (!st) return;
   const date = ($("#payDate") || {}).value || fmtDate(new Date());
@@ -1045,6 +1045,22 @@ function savePay(sid) {
   const before = Number(st.remain) || 0;
   const owedBefore = Math.max(0, -before);
   if (typeof st.bought !== "number") st.bought = before + chargedOf(st.id);
+  if (pid) {
+    const p = st.payments.find(x => x.id === pid);
+    if (!p) return;
+    const oldHours = (p.hours && !p.noAdd) ? Number(p.hours) : 0;
+    const newHours = noAdd ? 0 : hours;
+    const syncAdd = !!($("#paySync") && $("#paySync").checked);
+    p.date = date; p.amount = amount; p.hours = noAdd ? 0 : hours; p.note = note; p.noAdd = noAdd;
+    if (syncAdd) {
+      st.bought = Math.max(0, (Number(st.bought) || 0) - oldHours + newHours);
+      normalizeRemain();
+    }
+    payEditPid = ""; payFormOpen = false;
+    save(); openStuDetail(sid);
+    toast(syncAdd ? `已修改 ${date} 的交费记录，课时与分期已重算 ✅` : `已补记 ${date} 这笔的课时，分期已重算 ✅`);
+    return;
+  }
   st.payments.push({ id: uid(), date, amount, hours: noAdd ? 0 : hours, note, noAdd, owedBefore });
   let msg;
   if (!noAdd && hours > 0) {
@@ -1187,18 +1203,50 @@ function openStuDetail(id) {
   const chargedCnt = mine.filter(isCharged).length;
 
   const pays = payList(st);
-  /* 按交费分「期」：每笔实际购课的交费开启一期，每期从第 1 课时重新编号 */
+  /* 按「每期购课节数」顺序分期：上课记录按时间先后，逐条消耗各期额度，用完即进入下一期；
+     不再按交费日期划界，提前交费、拖后补交或补录都不会打乱旧课时 */
   const effDate = r => (r.status === "leave" && r.makeDate) ? r.makeDate : r.date;
-  const sortedPays = pays.filter(p => !p.noAdd).slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
-  const periods = sortedPays.length
-    ? sortedPays.map((p, i) => ({ no: i + 1, date: p.date || "", hours: Number(p.hours) || 0 }))
-    : [{ no: 1, date: "", hours: 0 }];
-  const periodOf = r => {
-    const d = effDate(r) || "";
-    let idx = 0;
-    periods.forEach((p, i) => { if (p.date && d >= p.date) idx = i; });
-    return idx;
-  };
+  const sortedPays = pays.slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const plan = sortedPays.filter(p => !p.noAdd && (Number(p.hours) || 0) > 0)
+    .map((p, i) => ({ no: i + 1, date: p.date || "", hours: Number(p.hours) || 0 }));
+  const periods = plan.length ? plan : [{ no: 1, date: "", hours: 0 }];
+  const ordered = mine.slice().sort((a, b) => (effDate(a) || "").localeCompare(effDate(b) || ""));
+  const assign = {};
+  let pIdx = 0, pUsed = 0;
+  ordered.forEach(r => {
+    while (pIdx < plan.length - 1 && pUsed >= plan[pIdx].hours) { pIdx++; pUsed = 0; }
+    assign[r.id] = pIdx;
+    if (isCharged(r)) pUsed++;
+  });
+  const periodOf = r => assign[r.id] !== undefined ? assign[r.id] : 0;
+  const noHoursCnt = sortedPays.filter(p => p.noAdd || !(Number(p.hours) > 0)).length;
+  const editPay = payEditPid ? pays.find(x => x.id === payEditPid) : null;
+  const pfDate = editPay ? (editPay.date || "") : fmtDate(new Date());
+  const pfAmount = editPay ? (editPay.amount || "") : "";
+  const pfHours = editPay ? ((editPay.hours && !editPay.noAdd) ? editPay.hours : "") : "";
+  const pfNote = editPay ? (editPay.note || "") : "";
+  const pfNoAdd = editPay ? !!editPay.noAdd : false;
+  const pfSync = editPay ? (!editPay.noAdd && Number(editPay.hours) > 0) : false;
+  const payFormHtml = payFormOpen ? `
+      <div style="font-size:11.5px;line-height:1.7;color:var(--ink2);background:var(--pri-soft);border-radius:10px;padding:8px 10px;margin-bottom:8px;">
+        ${editPay ? `✏️ 正在修改 <b style="color:var(--ink)">${esc(editPay.date)}</b> 这笔交费；只补填课时用于按期分开时，不用勾选下面的「同时增减剩余课时」` : (st.remain < 0 ? `🔴 当前欠 <b style="color:var(--red)">${-st.remain}</b> 节，本次交费会<b style="color:var(--ink)">先自动补齐欠费</b>，再增加剩余课时` : `当前剩 <b style="color:var(--ink)">${st.remain}</b> 节：交费只会累加课时，之前没用完的课时会保留，<b style="color:var(--ink)">不会因交费日期提前被扣掉</b>`)}
+      </div>
+      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:8px;">
+        <div class="inline">
+          <div class="field" style="flex:1;"><label>交费日期</label><input id="payDate" type="date" value="${pfDate}"></div>
+          <div class="field" style="flex:1;"><label>金额（元）</label><input id="payAmount" type="number" min="0.01" step="0.01" value="${pfAmount}" placeholder="如 1000"></div>
+        </div>
+        <div class="inline">
+          <div class="field" style="flex:1;"><label>交费课时（节）</label><input id="payHours" type="number" min="0" value="${pfHours}" placeholder="如 26，自动加到剩余课时"></div>
+          <div class="field" style="flex:1;"><label>备注（选填）</label><input id="payNote" type="text" value="${esc(pfNote)}" placeholder="如 微信转账"></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink2);margin:4px 0 8px;"><input id="payNoAdd" type="checkbox" ${pfNoAdd ? "checked" : ""}> 仅补记历史交费，不增加剩余课时（补录旧账时勾选）</label>
+        ${editPay ? `<label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink2);margin:4px 0 8px;"><input id="paySync" type="checkbox" ${pfSync ? "checked" : ""}> 同时增减剩余课时（补填旧账课时用于分期时不用勾，避免重复加课时）</label>` : ""}
+        <div class="btn-row">
+          <button class="btn pri" data-act="paySave" data-sid="${st.id}" data-pid="${editPay ? editPay.id : ""}">✅ 保存交费记录</button>
+          <button class="btn" data-act="payCancel" data-sid="${st.id}">取消</button>
+        </div>
+      </div>` : `<button class="btn full" data-act="payForm" data-sid="${st.id}" style="margin-bottom:8px;">＋ 记一笔交费</button>`;
   const modal = $("#modal");
   modal.innerHTML = `
     <div class="modal-sheet">
@@ -1224,25 +1272,7 @@ function openStuDetail(id) {
       </div>
 
       <h4 class="sec-title">💰 交费记录（${pays.length} 次）</h4>
-      ${payFormOpen ? `
-      <div style="font-size:11.5px;line-height:1.7;color:var(--ink2);background:var(--pri-soft);border-radius:10px;padding:8px 10px;margin-bottom:8px;">
-        ${st.remain < 0 ? `🔴 当前欠 <b style="color:var(--red)">${-st.remain}</b> 节，本次交费会<b style="color:var(--ink)">先自动补齐欠费</b>，再增加剩余课时` : `当前剩 <b style="color:var(--ink)">${st.remain}</b> 节：交费只会累加课时，之前没用完的课时会保留，<b style="color:var(--ink)">不会因交费日期提前被扣掉</b>`}
-      </div>
-      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:8px;">
-        <div class="inline">
-          <div class="field" style="flex:1;"><label>交费日期</label><input id="payDate" type="date" value="${fmtDate(new Date())}"></div>
-          <div class="field" style="flex:1;"><label>金额（元）</label><input id="payAmount" type="number" min="0.01" step="0.01" placeholder="如 1000"></div>
-        </div>
-        <div class="inline">
-          <div class="field" style="flex:1;"><label>交费课时（节）</label><input id="payHours" type="number" min="0" placeholder="如 26，自动加到剩余课时"></div>
-          <div class="field" style="flex:1;"><label>备注（选填）</label><input id="payNote" type="text" placeholder="如 微信转账"></div>
-        </div>
-        <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink2);margin:4px 0 8px;"><input id="payNoAdd" type="checkbox"> 仅补记历史交费，不增加剩余课时（补录旧账时勾选）</label>
-        <div class="btn-row">
-          <button class="btn pri" data-act="paySave" data-sid="${st.id}">✅ 保存交费记录</button>
-          <button class="btn" data-act="payCancel" data-sid="${st.id}">取消</button>
-        </div>
-      </div>` : `<button class="btn full" data-act="payForm" data-sid="${st.id}" style="margin-bottom:8px;">＋ 记一笔交费</button>`}
+      ${payFormHtml}
       <div class="card" style="box-shadow:none;">
         ${pays.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有交费记录，点上方「＋ 记一笔交费」<br>以前交过的钱也可以按当时日期补记</div>` : `
         <div class="muted" style="margin-bottom:8px;">共 ${pays.length} 次 · 合计 ¥${pays.reduce((s, p) => s + (Number(p.amount) || 0), 0)} · 共 ${pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0)} 节课</div>
@@ -1250,12 +1280,14 @@ function openStuDetail(id) {
           <div class="rec-line">
             <span class="tag soft">第 ${i + 1} 次</span>
             <div class="rd"><b>${esc(p.date)} · <span style="color:var(--red);">¥${p.amount}</span></b><small>${p.hours && !p.noAdd ? "交费 " + p.hours + " 节课" : "仅记金额"}${p.owedBefore > 0 ? " · 补齐欠 " + p.owedBefore + " 节" : ""}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}</small></div>
+            <button class="edit-btn" data-act="payEdit" data-sid="${st.id}" data-pid="${p.id}" title="修改这笔交费（补填课时）">✏️</button>
             <button class="edit-btn" data-act="payDel" data-sid="${st.id}" data-pid="${p.id}" title="删除这笔交费">🗑️</button>
           </div>`).join("")}`}
       </div>
       ${pays.length > 0 ? `<button class="btn full" data-act="paySlip" data-id="${st.id}" style="margin-top:8px;">🧾 查看 / 打印 ${esc(st.name)} 的交费单</button>` : ""}
 
       <h4 class="sec-title">📅 每期上课记录（共 ${periods.length} 期 · 已上 ${chargedCnt} 课时 · 共 ${mine.length} 条）</h4>
+      ${noHoursCnt > 0 ? `<div style="font-size:11px;line-height:1.6;color:var(--red);background:var(--pri-soft);border-radius:10px;padding:8px 10px;margin-bottom:8px;">⚠️ 有 ${noHoursCnt} 笔交费没填「交费课时」（仅记金额／补录），无法按期分开；点交费记录右边的 ✏️ 补上课时数，就会按每期购课节数自动分期</div>` : ""}
       <div class="card" style="box-shadow:none;">
         ${mine.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有点名记录</div>` : periods.map((p, pi) => {
           const rows = mine.filter(r => periodOf(r) === pi);
@@ -1288,7 +1320,7 @@ function openStuDetail(id) {
             ${lines || `<div class="muted" style="padding:8px 4px;">本期暂无上课记录</div>`}
           </div>`;
         }).join("")}
-        ${mine.length > 0 ? `<div style="font-size:10.5px;color:var(--ink2);padding-top:8px;">按交费分「期」，每期从第 1 课时重新编号；「购 N 节 · 已上 M 节」写清本期进度。请假填「补课日期」才扣 1 课时，点 🗑️ 删除整条记录</div>` : ""}
+        ${mine.length > 0 ? `<div style="font-size:10.5px;color:var(--ink2);padding-top:8px;">按每期购课节数顺序分「期」，每期从第 1 课时重新编号，用完即进下一期；「购 N 节 · 已上 M 节」写清本期进度，超过 N 节会标黄提醒。请假填「补课日期」才扣 1 课时，点 🗑️ 删除整条记录</div>` : ""}
       </div>
     </div>`;
   modal.classList.remove("hide");
@@ -1362,11 +1394,13 @@ $("#modal").addEventListener("click", e => {
   const delBtn = e.target.closest('[data-act="recDel"]');
   if (delBtn) { delRecord(delBtn.dataset.rid); return; }
   const payForm = e.target.closest('[data-act="payForm"]');
-  if (payForm) { payFormOpen = true; openStuDetail(payForm.dataset.sid); return; }
+  if (payForm) { payFormOpen = true; payEditPid = ""; openStuDetail(payForm.dataset.sid); return; }
+  const payEdit = e.target.closest('[data-act="payEdit"]');
+  if (payEdit) { payFormOpen = true; payEditPid = payEdit.dataset.pid; openStuDetail(payEdit.dataset.sid); return; }
   const payCancel = e.target.closest('[data-act="payCancel"]');
-  if (payCancel) { payFormOpen = false; openStuDetail(payCancel.dataset.sid); return; }
+  if (payCancel) { payFormOpen = false; payEditPid = ""; openStuDetail(payCancel.dataset.sid); return; }
   const paySave = e.target.closest('[data-act="paySave"]');
-  if (paySave) { savePay(paySave.dataset.sid); return; }
+  if (paySave) { savePay(paySave.dataset.sid, paySave.dataset.pid || ""); return; }
   const payDel = e.target.closest('[data-act="payDel"]');
   if (payDel) { delPay(payDel.dataset.sid, payDel.dataset.pid); return; }
   const paySlip = e.target.closest('[data-act="paySlip"]');
