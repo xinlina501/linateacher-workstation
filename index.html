@@ -180,6 +180,7 @@
     background:#FBFAFE;outline:none;min-height:42px;
   }
   .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--pri);}
+  .field input[readonly]{background:var(--pri-soft);color:var(--ink2);cursor:default;-webkit-text-fill-color:var(--ink2);opacity:1;}
   .field textarea{resize:vertical;min-height:64px;}
   .inline{display:flex;gap:14px;align-items:flex-end;}
   .inline .field{flex:1;min-width:0;margin-bottom:0;}
@@ -639,7 +640,9 @@ function loadDB() {
 }
 
 let db = loadDB() || seedDB();
+normalizeRemain();
 function save() {
+  normalizeRemain();
   const raw = JSON.stringify(db);
   localStorage.setItem(DB_KEY, raw);
   // 双保险：同步存一份备份，主数据丢失时自动恢复
@@ -769,6 +772,7 @@ async function cloudPull(manual) {
     if (!manual && obj.ts <= localTs) return; // 自动同步时本地已是最新
     if (manual && obj.ts <= localTs && !confirm("云端数据与本机一致或较旧，仍要用云端覆盖本机吗？")) return;
     db = remote;
+    normalizeRemain();
     localStorage.setItem(DB_KEY, JSON.stringify(db));
     try { localStorage.setItem(DB_KEY + "_bak", JSON.stringify(db)); } catch (e) {}
     c.ts = obj.ts; cloudSaveCfg(c); CLOUD_CFG = c;
@@ -806,6 +810,19 @@ function classOptions(selected) {
   ).join("");
 }
 function studentById(id) { return db.students.find(s => s.id === id); }
+
+/* ---------- 剩余课时自动计算：累计购课 − 已上课时 ---------- */
+const chargedOf = sid => db.records.filter(r => r.sid === sid && isCharged(r)).length;
+function normalizeRemain(database) {
+  const d = database || db;
+  if (!d || !Array.isArray(d.students)) return;
+  const cnt = sid => (d.records || []).filter(r => r.sid === sid && isCharged(r)).length;
+  d.students.forEach(st => {
+    /* 老数据迁移：以当前剩余课时 + 已上课时 反推累计购课，保证升级前后数字完全一致 */
+    if (typeof st.bought !== "number") st.bought = (Number(st.remain) || 0) + cnt(st.id);
+    st.remain = (Number(st.bought) || 0) - cnt(st.id);
+  });
+}
 /* 课堂记录的归属显示：按学员记的显示学员名，按班级记的显示班级名 */
 function lessonOwner(l) {
   if (l && l.sid) {
@@ -854,7 +871,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1236 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1237 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -921,8 +938,9 @@ VIEWS.students = {
         <option value="paused">停课</option>
       </select></div>
       <div class="field"><label>班级</label><select id="fClass">${classOptions("")}</select></div>
-      <div class="field"><label>课时费（元/节）</label><input id="fPrice" type="number" min="0" step="0.01" placeholder="如 100 或 200"></div>
-      <div class="field"><label>剩余课时（欠费填负数，如 -2 表示欠 2 节）</label><input id="fRemain" type="number" min="-99" placeholder="如 20，欠 2 节填 -2"></div>
+      <div class="field"><label id="lblPrice">课时费（元/节）</label><input id="fPrice" type="number" min="0" step="0.01" placeholder="如 100 或 200" readonly></div>
+      <div class="field"><label>剩余课时（自动计算）</label><input id="fRemain" type="number" readonly></div>
+      <div class="muted" id="stuFormNote" style="font-size:11px;line-height:1.6;margin:-2px 0 10px;"></div>
       <div class="btn-row" style="margin-top:12px;">
         <button class="btn pri" data-act="stuSave">保存</button>
         <button class="btn ghost" data-act="stuCancel">取消</button>
@@ -978,30 +996,31 @@ function openStuForm(st) {
   $("#fStatus").value = st ? (st.status || "active") : "active";
   $("#fClass").innerHTML = classOptions(st ? st.classId : "");
   $("#fPrice").value = st && st.fee != null ? st.fee : 100;
-  $("#fRemain").value = st ? st.remain : 20;
+  $("#fPrice").readOnly = !!st;
+  $("#lblPrice").textContent = st ? "课时费（元/节 · 已锁定不可改）" : "课时费（元/节）";
+  $("#fRemain").value = st ? st.remain : 0;
+  $("#stuFormNote").textContent = st
+    ? "课时费与剩余课时由交费记录自动管理，不能在这里手改；记一笔交费后，剩余课时＝累计购课−已上课时，会自动更新。"
+    : "剩余课时不用填，添加后在 📖 课时明细里「＋ 记一笔交费」，系统会自动算出还剩几节课。";
   $("#stuForm").classList.remove("hide");
   $("#fName").focus();
 }
 function saveStu() {
   const name = $("#fName").value.trim();
-  const remain = parseInt($("#fRemain").value, 10);
-  const fee = $("#fPrice").value === "" ? 100 : parseFloat($("#fPrice").value);
   if (!name) { toast("请填写学员姓名"); return; }
-  if (isNaN(remain) || remain < -99) { toast("剩余课时请填 -99 以上的数字（负数代表欠课时）"); return; }
-  if (isNaN(fee) || fee < 0) { toast("课时费请填 0 以上的数字"); return; }
   const data = {
     name,
     status: $("#fStatus").value || "active",
-    classId: $("#fClass").value,
-    fee,
-    remain
+    classId: $("#fClass").value
   };
   if (editId) {
     const st = studentById(editId);
     if (st) Object.assign(st, data);
     toast("已保存修改 ✅");
   } else {
-    db.students.push({ id: uid(), ...data });
+    const fee = $("#fPrice").value === "" ? 100 : parseFloat($("#fPrice").value);
+    if (isNaN(fee) || fee < 0) { toast("课时费请填 0 以上的数字"); return; }
+    db.students.push({ id: uid(), ...data, fee, remain: 0, bought: 0, payments: [] });
     toast("已添加学员 🎉");
   }
   save();
@@ -1025,11 +1044,14 @@ function savePay(sid) {
   if (!Array.isArray(st.payments)) st.payments = [];
   const before = Number(st.remain) || 0;
   const owedBefore = Math.max(0, -before);
+  if (typeof st.bought !== "number") st.bought = before + chargedOf(st.id);
   st.payments.push({ id: uid(), date, amount, hours: noAdd ? 0 : hours, note, noAdd, owedBefore });
   let msg;
   if (!noAdd && hours > 0) {
-    /* 只累加课时：欠费先自动填平；提前交费时旧课时照常保留，绝不因交费日期扣减 */
-    st.remain = before + hours;
+    /* 累计购课 +本次课时，剩余课时由「累计购课 − 已上课时」自动算出；
+       欠费先自动填平；提前交费时旧课时照常保留，绝不因交费日期扣减 */
+    st.bought = (Number(st.bought) || 0) + hours;
+    normalizeRemain();
     if (owedBefore > 0) {
       const stillOwe = -st.remain;
       msg = stillOwe > 0
@@ -1054,7 +1076,7 @@ function delPay(sid, pid) {
   if (!p) return;
   if (!confirm(`删除 ${p.date} 交费 ¥${p.amount} 的记录？\n${p.hours && !p.noAdd ? "对应的 " + p.hours + " 课时也会从剩余课时中扣回。" : "不影响剩余课时。"}`)) return;
   st.payments = st.payments.filter(x => x.id !== pid);
-  if (p.hours && !p.noAdd) st.remain -= p.hours;
+  if (p.hours && !p.noAdd) { if (typeof st.bought !== "number") st.bought = (Number(st.remain) || 0) + chargedOf(sid); st.bought = (Number(st.bought) || 0) - p.hours; }
   save(); openStuDetail(sid); toast("已删除该笔交费记录");
 }
 function allPaymentRows(ym) {
@@ -1184,6 +1206,7 @@ function openStuDetail(id) {
         <h3>📖 ${esc(st.name)} · 课时明细</h3>
         <button class="del-x" data-act="modalClose">✕</button>
       </div>
+      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:10px;padding:9px 12px;font-size:12px;color:var(--ink2);line-height:1.7;">📐 累计购课 <b style="color:var(--ink)">${Number(st.bought) || 0}</b> 节 − 已上 <b style="color:var(--ink)">${chargedCnt}</b> 节 = <b style="color:${st.remain < 0 ? "var(--red)" : "var(--ink)"}">${st.remain < 0 ? "欠 " + (-st.remain) + " 节" : "还剩 " + st.remain + " 节"}</b><span style="font-size:10.5px;">（交费后自动更新，不用手填）</span></div>
       <div class="detail-stat">
         <div><b>${st.remain < 0 ? `<span style="color:var(--red)">欠 ${-st.remain} 节</span>` : st.remain}</b><em>${st.remain < 0 ? "欠课时" : "剩余课时"}</em></div>
         <div><b>${chargedCnt}</b><em>已上课</em></div>
@@ -1928,7 +1951,7 @@ VIEWS.settings = {
       <div class="set-body">
     <div class="card">
       <button class="btn full" data-act="go" data-go="students" style="margin-bottom:8px;">👥 去添加 / 编辑学员（${db.students.length} 人）</button>
-      <div class="muted">学员的姓名、班级、课时费、剩余课时都在「学员」页维护；交费日期和金额在课时明细的「＋ 记一笔交费」里填</div>
+      <div class="muted">学员的姓名、班级、课时费在「学员」页维护；剩余课时由交费自动算出，交费日期、金额和购课节数在 📖 课时明细的「＋ 记一笔交费」里填</div>
     </div>
       </div>
     </div>
