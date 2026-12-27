@@ -886,7 +886,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1239 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1240 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1111,6 +1111,32 @@ function delPay(sid, pid) {
   if (p.hours && !p.noAdd) { if (typeof st.bought !== "number") st.bought = (Number(st.remain) || 0) + chargedOf(sid); st.bought = (Number(st.bought) || 0) - p.hours; }
   save(); openStuDetail(sid); toast("已删除该笔交费记录");
 }
+/* 当交费金额恰好是课时费的整数倍、且合计等于累计购课时，可一键补齐各笔课时（不改累计购课/剩余课时） */
+function payAlignPlan(st) {
+  const pays = payList(st).slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const bought = Number(st.bought) || 0, fee = Number(st.fee) || 0;
+  if (!pays.length || bought <= 0 || fee <= 0) return null;
+  if (!pays.some(p => !(p.hours && !p.noAdd))) return null; // 都已记课时，无需对齐
+  const plan = [];
+  let sum = 0;
+  for (const p of pays) {
+    const amt = Number(p.amount) || 0;
+    const h = Math.round(amt / fee);
+    if (h <= 0 || Math.abs(amt - h * fee) > 1) return null; // 金额不是课时费的整数倍，不乱猜
+    plan.push(h); sum += h;
+  }
+  return sum === bought ? plan : null;
+}
+function autoAlignPays(sid) {
+  const st = studentById(sid);
+  if (!st) return;
+  const plan = payAlignPlan(st);
+  if (!plan) { toast("各笔金额与累计购课对不上，请点 ✏️ 逐笔填课时"); return; }
+  const pays = payList(st).slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  pays.forEach((p, i) => { if (!(p.hours && !p.noAdd)) { p.hours = plan[i]; p.noAdd = false; } });
+  save(); openStuDetail(sid);
+  toast(`已按金额补齐各笔课时，合计 ${Number(st.bought) || 0} 节，分期已自动分好 ✅`);
+}
 function allPaymentRows(ym) {
   const rows = [];
   db.students.forEach(st => payList(st).forEach(p => {
@@ -1125,7 +1151,7 @@ function openAllPayments() {
   const list = db.students.map(st => {
     const pays = payList(st);
     return { st, pays, total: pays.reduce((s, p) => s + (Number(p.amount) || 0), 0),
-      hours: pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0) };
+      hours: (Number(st.bought) || 0) > 0 ? Number(st.bought) : pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0) };
   }).filter(x => x.pays.length > 0).sort((a, b) => a.st.name.localeCompare(b.st.name));
   const modal = $("#modal");
   modal.innerHTML = `
@@ -1161,7 +1187,8 @@ function openPaySlip(sid) {
   if (!st) return;
   const pays = payList(st).slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   const total = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const hours = pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0);
+  const payHours = pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0);
+  const hours = (Number(st.bought) || 0) > 0 ? Number(st.bought) : payHours;
   const modal = $("#modal");
   modal.innerHTML = `
     <div class="modal-sheet pay-slip">
@@ -1236,6 +1263,9 @@ function openStuDetail(id) {
   });
   const periodOf = r => assign[r.id] !== undefined ? assign[r.id] : 0;
   const noHoursCnt = sortedPays.filter(p => p.noAdd || !(Number(p.hours) > 0)).length;
+  const alignPlan = payAlignPlan(st);
+  const payHoursSum = sortedPays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0);
+  const boughtTotal = Number(st.bought) || 0;
   const editPay = payEditPid ? pays.find(x => x.id === payEditPid) : null;
   const pfDate = editPay ? (editPay.date || "") : fmtDate(new Date());
   const pfAmount = editPay ? (editPay.amount || "") : "";
@@ -1291,7 +1321,8 @@ function openStuDetail(id) {
       ${payFormHtml}
       <div class="card" style="box-shadow:none;">
         ${pays.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有交费记录，点上方「＋ 记一笔交费」<br>以前交过的钱也可以按当时日期补记</div>` : `
-        <div class="muted" style="margin-bottom:8px;">共 ${pays.length} 次 · 合计 ¥${pays.reduce((s, p) => s + (Number(p.amount) || 0), 0)} · 共 ${pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0)} 节课</div>
+        <div class="muted" style="margin-bottom:8px;">共 ${pays.length} 次 · 合计 ¥${pays.reduce((s, p) => s + (Number(p.amount) || 0), 0)} · 共 <b style="color:var(--ink)">${boughtTotal > 0 ? boughtTotal : payHoursSum}</b> 节课${boughtTotal > payHoursSum ? `<span style="color:var(--red)">（明细里已记 ${payHoursSum} 节，还有 ${boughtTotal - payHoursSum} 节没填到各笔）</span>` : ""}</div>
+        ${alignPlan ? `<button class="btn full" data-act="payAlign" data-sid="${st.id}" style="margin-bottom:8px;">✨ 按金额一键补齐各笔课时（共 ${boughtTotal} 节）</button>` : ""}
         ${pays.slice().sort((a, b) => (a.date || "").localeCompare(b.date || "")).map((p, i) => `
           <div class="rec-line">
             <span class="tag soft">第 ${i + 1} 次</span>
@@ -1303,7 +1334,7 @@ function openStuDetail(id) {
       ${pays.length > 0 ? `<button class="btn full" data-act="paySlip" data-id="${st.id}" style="margin-top:8px;">🧾 查看 / 打印 ${esc(st.name)} 的交费单</button>` : ""}
 
       <h4 class="sec-title">📅 每期上课记录（共 ${periods.length} 期 · 已上 ${chargedCnt} 课时 · 共 ${mine.length} 条）</h4>
-      ${noHoursCnt > 0 ? `<div style="font-size:11px;line-height:1.6;color:var(--red);background:var(--pri-soft);border-radius:10px;padding:8px 10px;margin-bottom:8px;">⚠️ 有 ${noHoursCnt} 笔交费没填「交费课时」（仅记金额／补录），无法按期分开；点交费记录右边的 ✏️ 补上课时数，就会按每期购课节数自动分期</div>` : ""}
+      ${noHoursCnt > 0 ? `<div style="font-size:11px;line-height:1.6;color:var(--red);background:var(--pri-soft);border-radius:10px;padding:8px 10px;margin-bottom:8px;">⚠️ 有 ${noHoursCnt} 笔交费没填「交费课时」（仅记金额／补录），所以分不了期；${alignPlan ? `点上方「✨ 按金额一键补齐」` : `点交费记录右边的 ✏️ 补上课时数`}，就会按每期购课节数自动分期</div>` : ""}
       <div class="card" style="box-shadow:none;">
         ${mine.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有点名记录</div>` : periods.map((p, pi) => {
           const rows = mine.filter(r => periodOf(r) === pi);
@@ -1419,6 +1450,8 @@ $("#modal").addEventListener("click", e => {
   if (paySave) { savePay(paySave.dataset.sid, paySave.dataset.pid || ""); return; }
   const payDel = e.target.closest('[data-act="payDel"]');
   if (payDel) { delPay(payDel.dataset.sid, payDel.dataset.pid); return; }
+  const payAlign = e.target.closest('[data-act="payAlign"]');
+  if (payAlign) { autoAlignPays(payAlign.dataset.sid); return; }
   const paySlip = e.target.closest('[data-act="paySlip"]');
   if (paySlip) { openPaySlip(paySlip.dataset.id); return; }
   const paySlipPrint = e.target.closest('[data-act="paySlipPrint"]');
