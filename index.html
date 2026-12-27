@@ -886,7 +886,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1240 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1241 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1013,9 +1013,10 @@ function openStuForm(st) {
   $("#fPrice").value = st && st.fee != null ? st.fee : 100;
   $("#fPrice").readOnly = !!st;
   $("#lblPrice").textContent = st ? "课时费（元/节 · 已锁定不可改）" : "课时费（元/节）";
+  if (st) normalizeRemain();
   $("#fRemain").value = st ? st.remain : 0;
   $("#stuFormNote").textContent = st
-    ? "课时费与剩余课时由交费记录自动管理，不能在这里手改；记一笔交费后，剩余课时＝累计购课−已上课时，会自动更新。"
+    ? "课时费与剩余课时都以 📖 课时明细为准、自动算出，不能在这里手改；在明细里增删交费课时或点名记录后，这里会同步更新，明细课时删光就跟着清零／显示欠课。"
     : "剩余课时不用填，添加后在 📖 课时明细里「＋ 记一笔交费」，系统会自动算出还剩几节课。";
   $("#stuForm").classList.remove("hide");
   $("#fName").focus();
@@ -1066,15 +1067,13 @@ function savePay(sid, pid) {
     if (!p) return;
     const oldHours = (p.hours && !p.noAdd) ? Number(p.hours) : 0;
     const newHours = noAdd ? 0 : hours;
-    const syncAdd = !!($("#paySync") && $("#paySync").checked);
-    p.date = date; p.amount = amount; p.hours = noAdd ? 0 : hours; p.note = note; p.noAdd = noAdd;
-    if (syncAdd) {
-      st.bought = Math.max(0, (Number(st.bought) || 0) - oldHours + newHours);
-      normalizeRemain();
-    }
+    p.date = date; p.amount = amount; p.hours = newHours; p.note = note; p.noAdd = noAdd;
+    /* 明细里的交费课时是唯一账本：改动即同步累计购课并重算剩余课时，编辑学员里随之更新 */
+    st.bought = Math.max(0, (Number(st.bought) || 0) - oldHours + newHours);
+    normalizeRemain();
     payEditPid = ""; payFormOpen = false;
     save(); openStuDetail(sid);
-    toast(syncAdd ? `已修改 ${date} 的交费记录，课时与分期已重算 ✅` : `已补记 ${date} 这笔的课时，分期已重算 ✅`);
+    toast(`已修改 ${date} 的交费记录，课时／分期／剩余课时已同步更新 ✅`);
     return;
   }
   st.payments.push({ id: uid(), date, amount, hours: noAdd ? 0 : hours, note, noAdd, owedBefore });
@@ -1108,8 +1107,8 @@ function delPay(sid, pid) {
   if (!p) return;
   if (!confirm(`删除 ${p.date} 交费 ¥${p.amount} 的记录？\n${p.hours && !p.noAdd ? "对应的 " + p.hours + " 课时也会从剩余课时中扣回。" : "不影响剩余课时。"}`)) return;
   st.payments = st.payments.filter(x => x.id !== pid);
-  if (p.hours && !p.noAdd) { if (typeof st.bought !== "number") st.bought = (Number(st.remain) || 0) + chargedOf(sid); st.bought = (Number(st.bought) || 0) - p.hours; }
-  save(); openStuDetail(sid); toast("已删除该笔交费记录");
+  if (p.hours && !p.noAdd) { if (typeof st.bought !== "number") st.bought = (Number(st.remain) || 0) + chargedOf(sid); st.bought = Math.max(0, (Number(st.bought) || 0) - p.hours); normalizeRemain(); }
+  save(); openStuDetail(sid); toast("已删除该笔交费记录，剩余课时已同步更新");
 }
 /* 当交费金额恰好是课时费的整数倍、且合计等于累计购课时，可一键补齐各笔课时（不改累计购课/剩余课时） */
 function payAlignPlan(st) {
@@ -1272,10 +1271,9 @@ function openStuDetail(id) {
   const pfHours = editPay ? ((editPay.hours && !editPay.noAdd) ? editPay.hours : "") : "";
   const pfNote = editPay ? (editPay.note || "") : "";
   const pfNoAdd = false; /* 编辑时一律不预勾「仅补记」，避免填了课时却不生效 */
-  const pfSync = editPay ? (!editPay.noAdd && Number(editPay.hours) > 0) : false;
   const payFormHtml = payFormOpen ? `
       <div style="font-size:11.5px;line-height:1.7;color:var(--ink2);background:var(--pri-soft);border-radius:10px;padding:8px 10px;margin-bottom:8px;">
-        ${editPay ? `✏️ 正在修改 <b style="color:var(--ink)">${esc(editPay.date)}</b> 这笔交费；只要填上「交费课时」就会按期分开，不用勾选下面的「同时增减剩余课时」（避免重复加课时）` : (st.remain < 0 ? `🔴 当前欠 <b style="color:var(--red)">${-st.remain}</b> 节，本次交费会<b style="color:var(--ink)">先自动补齐欠费</b>，再增加剩余课时` : `当前剩 <b style="color:var(--ink)">${st.remain}</b> 节：交费只会累加课时，之前没用完的课时会保留，<b style="color:var(--ink)">不会因交费日期提前被扣掉</b>`)}
+        ${editPay ? `✏️ 正在修改 <b style="color:var(--ink)">${esc(editPay.date)}</b> 这笔交费；填上「交费课时」就会同步更新累计购课、剩余课时与分期，编辑学员里的课时也会跟着变` : (st.remain < 0 ? `🔴 当前欠 <b style="color:var(--red)">${-st.remain}</b> 节，本次交费会<b style="color:var(--ink)">先自动补齐欠费</b>，再增加剩余课时` : `当前剩 <b style="color:var(--ink)">${st.remain}</b> 节：交费只会累加课时，之前没用完的课时会保留，<b style="color:var(--ink)">不会因交费日期提前被扣掉</b>`)}
       </div>
       <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:8px;">
         <div class="inline">
@@ -1287,7 +1285,6 @@ function openStuDetail(id) {
           <div class="field" style="flex:1;"><label>备注（选填）</label><input id="payNote" type="text" value="${esc(pfNote)}" placeholder="如 微信转账"></div>
         </div>
         <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink2);margin:4px 0 8px;"><input id="payNoAdd" type="checkbox" ${pfNoAdd ? "checked" : ""}> 仅补记历史交费，不增加剩余课时（补录旧账时勾选）</label>
-        ${editPay ? `<label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink2);margin:4px 0 8px;"><input id="paySync" type="checkbox" ${pfSync ? "checked" : ""}> 同时增减剩余课时（补填旧账课时用于分期时不用勾，避免重复加课时）</label>` : ""}
         <div class="btn-row">
           <button class="btn pri" data-act="paySave" data-sid="${st.id}" data-pid="${editPay ? editPay.id : ""}">✅ 保存交费记录</button>
           <button class="btn" data-act="payCancel" data-sid="${st.id}">取消</button>
@@ -1380,10 +1377,7 @@ function setMakeDate(rid, val) {
   const wasCharged = isCharged(r);
   r.makeDate = val || "";
   const nowCharged = isCharged(r);
-  if (st) {
-    if (nowCharged && !wasCharged) { st.remain -= 1; }
-    else if (!nowCharged && wasCharged) { st.remain += 1; }
-  }
+  if (st) normalizeRemain();
   save();
   toast(val ? "已补课，扣 1 课时 ✅" : "已取消补课，返还 1 课时 ✅");
   openStuDetail(r.sid);
@@ -1430,7 +1424,7 @@ function delRecord(rid) {
     : `删除 ${r.date} 的请假记录？（该请假尚未补课，不影响课时）`;
   if (!confirm(msg)) return;
   db.records = db.records.filter(x => x.id !== rid);
-  if (st && charged) st.remain += 1;
+  if (st) normalizeRemain();
   save();
   toast("已删除该条记录 ✅");
   openStuDetail(r.sid);
@@ -1574,18 +1568,12 @@ function rcSave() {
     const wasCharged = isCharged(prev[sid]);
     const now = rcState[sid];
     const nowCharged = isCharged(now);
-    if (st) {
-      if (nowCharged && !wasCharged) {
-        st.remain -= 1;
-      } else if (!nowCharged && wasCharged) {
-        st.remain += 1;
-      }
-    }
     if (now && now.status) {
       db.records.push({ id: uid(), date: rcDate, sid, status: now.status, makeDate: now.makeDate || "" });
       saved++;
     }
   });
+  normalizeRemain();
   save();
   toast(saved > 0 ? `已保存 ${saved} 条点名记录 ✅` : "已清除该日记录 ✅");
   loadRcState();
