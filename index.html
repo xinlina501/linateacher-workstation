@@ -896,7 +896,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1245 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1246 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1191,14 +1191,14 @@ function openAllPayments() {
   const modal = $("#modal");
   modal.innerHTML = `
     <div class="modal-sheet">
-      <div class="ms-head"><h3>💰 小朋友交费单（${list.length} 人）</h3><button class="del-x" data-act="modalClose">✕</button></div>
-      <div class="muted" style="margin-bottom:10px;line-height:1.6;">点一个小朋友的名字，就能直接看 / 打印他一个人的交费单，不用导出文件</div>
+      <div class="ms-head"><h3>💰 小朋友个人明细文件（${list.length} 人）</h3><button class="del-x" data-act="modalClose">✕</button></div>
+      <div class="muted" style="margin-bottom:10px;line-height:1.6;">点一个小朋友的名字，直接生成他一个人的「上课与交费明细」Excel 文件，方便发给家长</div>
       <div class="card" style="box-shadow:none;">
         ${list.length === 0 ? `<div class="empty" style="box-shadow:none;">还没有交费记录，去某个学员的课时明细里「＋ 记一笔交费」</div>` : list.map(x => `
           <div class="li" data-act="paySlip" data-id="${x.st.id}" style="cursor:pointer;">
             <span class="av">${esc(x.st.name.slice(0, 1))}</span>
             <div class="li-main"><b>${esc(x.st.name)} <span style="color:var(--red);font-weight:700;">¥${x.total}</span></b><small>${esc(className(x.st.classId) || "未分班")} · 共交 ${x.pays.length} 次 · 购课 ${x.hours} 节</small></div>
-            <span class="tag soft">查看 ›</span>
+            <span class="tag soft">生成文件 ›</span>
           </div>`).join("")}
       </div>
     </div>`;
@@ -1216,60 +1216,6 @@ function exportPaymentsCsv() {
   toast("已导出交费记录 📄");
 }
 
-/* 单个小朋友的交费单：点开就能看，可直接打印，不导出文件 */
-function openPaySlip(sid) {
-  const st = studentById(sid);
-  if (!st) return;
-  const pays = payList(st).slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
-  const total = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const payHours = pays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0);
-  const hours = (Number(st.bought) || 0) > 0 ? Number(st.bought) : payHours;
-  const modal = $("#modal");
-  modal.innerHTML = `
-    <div class="modal-sheet pay-slip">
-      <div class="ms-head">
-        <h3>🧾 ${esc(st.name)} · 交费单</h3>
-        <button class="del-x no-print" data-act="modalClose">✕</button>
-      </div>
-      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:12px;">
-        <div style="font-size:12.5px;color:var(--ink2);line-height:1.9;">
-          <div>学员：<b style="color:var(--ink);font-size:14px;">${esc(st.name)}</b></div>
-          <div>班级：<b style="color:var(--ink)">${esc(className(st.classId) || "未分班")}</b></div>
-          <div>课时费：<b style="color:var(--ink)">¥${st.fee || 100}/节</b></div>
-          <div>当前课时：<b style="color:${st.remain < 0 ? "var(--red)" : "var(--ink)"}">${st.remain < 0 ? "欠 " + (-st.remain) + " 节" : "剩 " + st.remain + " 节"}</b></div>
-        </div>
-      </div>
-      <h4 class="sec-title">💰 交费明细（共 ${pays.length} 次）</h4>
-      <div class="card" style="box-shadow:none;">
-        ${pays.length === 0 ? `<div class="empty" style="box-shadow:none;">这位学员还没有交费记录</div>` : pays.map((p, i) => `
-          <div class="ps-row" style="padding:10px 0;border-bottom:1px solid var(--pri-line);">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="tag ok">第 ${i + 1} 次</span>
-              <b style="font-size:14px;">${esc(p.date)}</b>
-              <span style="margin-left:auto;color:var(--red);font-weight:700;font-size:14px;">¥${p.amount}</span>
-            </div>
-            <div style="font-size:12px;color:var(--ink2);margin-top:5px;">
-              ${p.hours && !p.noAdd ? `<b style="color:var(--ink)">交费 ${p.hours} 节课</b>` : "仅记金额"}${p.owedBefore > 0 ? ` · <span style="color:var(--red)">补齐欠 ${p.owedBefore} 节</span>` : ""}${p.note ? " · " + esc(p.note) : ""}${p.noAdd ? " · 补录" : ""}
-            </div>
-          </div>`).join("")}
-      </div>
-      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-top:10px;">
-        <div style="font-size:12.5px;line-height:1.9;color:var(--ink2);">
-          <div>共交 <b style="color:var(--ink)">${pays.length}</b> 次 · 合计 <b style="color:var(--red);font-size:14px;">¥${total}</b> · 共购 <b style="color:var(--ink)">${hours}</b> 节课</div>
-        </div>
-      </div>
-      <div class="btn-row no-print" style="margin-top:14px;">
-        <button class="btn pri" data-act="paySlipPrint">🖨️ 打印这张单子</button>
-        <button class="btn" data-act="modalClose">关闭</button>
-      </div>
-    </div>`;
-  modal.classList.remove("hide");
-}
-function printPaySlip() {
-  document.body.classList.add("printing");
-  setTimeout(() => { try { window.print(); } catch (e) {} }, 80);
-  setTimeout(() => document.body.classList.remove("printing"), 1500);
-}
 function openStuDetail(id) {
   const st = studentById(id);
   if (!st) return;
@@ -1379,7 +1325,7 @@ function openStuDetail(id) {
             <button class="edit-btn" data-act="payDel" data-sid="${st.id}" data-pid="${p.id}" title="删除这笔交费">🗑️</button>
           </div>`).join("")}`}
       </div>
-      ${pays.length > 0 ? `<button class="btn full" data-act="paySlip" data-id="${st.id}" style="margin-top:8px;">🧾 查看 / 打印 ${esc(st.name)} 的交费单</button>` : ""}
+      ${pays.length > 0 ? `<button class="btn full" data-act="paySlip" data-id="${st.id}" style="margin-top:8px;">📄 生成 ${esc(st.name)} 的上课与交费明细文件</button>` : ""}
 
       <h4 class="sec-title">📅 每期上课记录（共 ${periods.length} 期 · 已上 ${chargedCnt} 课时 · 共 ${mine.length} 条）</h4>
       ${noHoursCnt > 0 ? `<div style="font-size:11px;line-height:1.6;color:var(--red);background:var(--pri-soft);border-radius:10px;padding:8px 10px;margin-bottom:8px;">⚠️ 有 ${noHoursCnt} 笔交费没填「交费课时」（仅记金额／补录），所以分不了期；${alignPlan ? `点上方「✨ 按金额一键补齐」` : `点交费记录右边的 ✏️ 补上课时数`}，就会按每期购课节数自动分期</div>` : ""}
@@ -1510,9 +1456,7 @@ $("#modal").addEventListener("click", e => {
   const mdExp = e.target.closest('[data-act="expCsv"]');
   if (mdExp) { exportMonthSheet(); return; }
   const paySlip = e.target.closest('[data-act="paySlip"]');
-  if (paySlip) { openPaySlip(paySlip.dataset.id); return; }
-  const paySlipPrint = e.target.closest('[data-act="paySlipPrint"]');
-  if (paySlipPrint) { printPaySlip(); return; }
+  if (paySlip) { exportStuFile(paySlip.dataset.id); return; }
   const warnStu = e.target.closest('[data-act="warnStu"]');
   if (warnStu) { openStuDetail(warnStu.dataset.id); return; }
   const setEl = e.target.closest('[data-act="clsSet"]');
@@ -2219,7 +2163,7 @@ VIEWS.settings = {
       </button>
       <div class="set-body">
     <div class="card">
-      <button class="btn full pri" data-act="allPayments" style="margin-bottom:10px;">💰 查看 / 打印小朋友交费单</button>
+      <button class="btn full pri" data-act="allPayments" style="margin-bottom:10px;">💰 生成小朋友个人明细文件</button>
       <button class="btn full" data-act="allRecords" style="margin-bottom:10px;">📜 查看历史点名记录（含已删除学员）</button>
       <div class="field"><label>导出月份</label><input id="expMonth" type="month" value="${sumMonth}"></div>
       <button class="btn full pri" data-act="monthDetail" style="margin-bottom:8px;">📋 查看 / 导出整月上课明细</button>
@@ -2537,6 +2481,9 @@ function makeMonthXlsx(title, rows) {
 <sheetData>${sheetRows}</sheetData>
 <mergeCells count="1"><mergeCell ref="A1:E1"/></mergeCells>
 </worksheet>`;
+  return xlsxZip(xlsxParts().concat([["xl/worksheets/sheet1.xml", sheet]]));
+}
+function xlsxParts() {
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <fonts count="4">
@@ -2585,11 +2532,100 @@ function makeMonthXlsx(title, rows) {
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
 <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`;
-  return xlsxZip([
-    ["[Content_Types].xml", ct], ["_rels/.rels", rels],
+  return [["[Content_Types].xml", ct], ["_rels/.rels", rels],
     ["xl/workbook.xml", wb], ["xl/_rels/workbook.xml.rels", wbrels],
-    ["xl/styles.xml", styles], ["xl/worksheets/sheet1.xml", sheet]
-  ]);
+    ["xl/styles.xml", styles]];
+}
+/* 单个小朋友的上课与交费明细 Excel：含每次交费日期/课时、逐节上课日期，直接发家长 */
+function makeStuXlsx(sid) {
+  const st = studentById(sid);
+  if (!st) return null;
+  const pays = payList(st).slice().sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const mine = db.records.filter(r => r.sid === sid);
+  const effDate = r => (r.status === "leave" && r.makeDate) ? r.makeDate : (r.date || "");
+  const charged = mine.filter(isCharged).sort((a, b) => (effDate(a) || "").localeCompare(effDate(b) || ""));
+  const lefts = mine.filter(r => r.status === "leave" && !r.makeDate);
+  /* 与学员明细一致的按每期购课节数分期 */
+  const plan = pays.filter(p => !p.noAdd && (Number(p.hours) || 0) > 0)
+    .map(p => ({ date: p.date || "", hours: Number(p.hours) || 0 }));
+  const assign = {};
+  let pIdx = 0, pUsed = 0;
+  charged.forEach(r => {
+    while (pIdx < plan.length - 1 && pUsed >= plan[pIdx].hours) { pIdx++; pUsed = 0; }
+    assign[r.id] = pIdx;
+    pUsed++;
+  });
+  const total = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const fee = Number(st.fee) || 100;
+  const bought = Number(st.bought) || 0;
+  const remain = st.remain;
+  const cls = className(st.classId) || "未分班";
+
+  const grid = [], sty = [], merges = [];
+  const push = (cells, styles, merge) => {
+    grid.push(cells); sty.push(styles); if (merge) merges.push(grid.length - 1);
+  };
+  const full = (text, style) => push([text, "", "", "", ""], [style, style, style, style, style], true);
+  const head = (cells) => push(cells, [2, 2, 2, 2, 2], false);
+
+  full(`${st.name} · 上课与交费明细`, 1);
+  full(`班级：${cls} ｜ 课时费：¥${fee}/节 ｜ 第一次交费：${pays.length ? pays[0].date : "—"}`, 0);
+  full(`累计购课 ${bought} 节 ｜ 已上 ${charged.length} 节 ｜ ${remain < 0 ? "欠 " + (-remain) : "还剩 " + remain} 节 ｜ 累计交费 ¥${total}`, 4);
+
+  full(`一、交费记录（共 ${pays.length} 次）`, 2);
+  head(["次序", "交费日期", "金额（元）", "购买课时", "备注"]);
+  pays.forEach((p, i) => {
+    const hs = (p.hours && !p.noAdd) ? Number(p.hours) : 0;
+    push([`第 ${i + 1} 次`, p.date || "", Number(p.amount) || 0, hs > 0 ? `${hs} 节` : "仅记金额",
+      `${p.note || ""}${p.noAdd ? (p.note ? " · " : "") + "补录" : ""}`], [0, 0, 0, 0, 3], false);
+  });
+  push(["合计", `共 ${pays.length} 次`, total, `${bought} 节`, ""], [4, 4, 4, 4, 4], false);
+
+  push(["", "", "", "", ""], [0, 0, 0, 0, 0], false);
+  full(`二、上课记录（按上课先后，共 ${charged.length} 节）`, 2);
+  head(["节次", "上课日期", "类型", "所属期数", "备注"]);
+  charged.forEach((r, i) => {
+    const isMake = r.status === "leave" && !!r.makeDate;
+    push([`第 ${i + 1} 课时`, effDate(r), isMake ? "补课" : "到课",
+      `第 ${(assign[r.id] || 0) + 1} 期`, isMake ? `原请假 ${r.date}` : ""], [0, 0, 0, 0, 3], false);
+  });
+  full(`第一节课：${charged.length ? effDate(charged[0]) : "—"} ｜ 最后一节课：${charged.length ? effDate(charged[charged.length - 1]) : "—"} ｜ 共 ${charged.length} 节`, 4);
+  if (lefts.length) {
+    full(`另有 ${lefts.length} 次请假未补课（不计课时）：${lefts.map(r => r.date).join("、")}`, 0);
+  }
+
+  const rowsXml = grid.map((r, ri) => {
+    const rn = ri + 1;
+    const ht = ri === 0 ? ' ht="34" customHeight="1"' : (ri === 3 ? ' ht="24" customHeight="1"' : "");
+    const cells = r.map((v, ci) => {
+      if (merges.includes(ri) && ci > 0) return "";
+      const ref = "ABCDE"[ci] + rn;
+      if (v !== "" && typeof v === "number" && !isNaN(v)) {
+        return `<c r="${ref}" s="${sty[ri][ci]}"><v>${v}</v></c>`;
+      }
+      return `<c r="${ref}" s="${sty[ri][ci]}" t="inlineStr"><is><t xml:space="preserve">${xlsxEsc(v)}</t></is></c>`;
+    }).join("");
+    return `<row r="${rn}"${ht}>${cells}</row>`;
+  }).join("");
+  const mergeXml = merges.map(ri => `<mergeCell ref="A${ri + 1}:E${ri + 1}"/>`).join("");
+  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<cols><col min="1" max="1" width="12" customWidth="1"/><col min="2" max="2" width="16" customWidth="1"/><col min="3" max="3" width="13" customWidth="1"/><col min="4" max="4" width="14" customWidth="1"/><col min="5" max="5" width="26" customWidth="1"/></cols>
+<sheetData>${rowsXml}</sheetData>
+<mergeCells count="${merges.length}">${mergeXml}</mergeCells>
+</worksheet>`;
+  return xlsxZip(xlsxParts().concat([["xl/worksheets/sheet1.xml", sheet]]));
+}
+function exportStuFile(sid) {
+  const st = studentById(sid);
+  if (!st) return;
+  const pays = payList(st).length, recs = db.records.filter(r => r.sid === sid && isCharged(r)).length;
+  if (!pays && !recs) { toast("这位学员还没有交费或上课记录"); return; }
+  const buf = makeStuXlsx(sid);
+  if (!buf) return;
+  const name = `${st.name}_上课与交费明细.xlsx`;
+  download(name, buf, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  toast(`已生成「${name}」，可以直接发给家长 📄`);
 }
 function exportMonthSheet() {
   const ym = ($("#mdMonth") || $("#expMonth") || {}).value || sumMonth;
