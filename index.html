@@ -896,7 +896,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1243 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1244 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1505,6 +1505,10 @@ $("#modal").addEventListener("click", e => {
   if (remainReset) { resetManualRemain(remainReset.dataset.sid); return; }
   const payAlign = e.target.closest('[data-act="payAlign"]');
   if (payAlign) { autoAlignPays(payAlign.dataset.sid); return; }
+  const monthDetail = e.target.closest('[data-act="monthDetail"]');
+  if (monthDetail) { openMonthDetail(); return; }
+  const mdExp = e.target.closest('[data-act="expCsv"]');
+  if (mdExp) { exportCsv(); return; }
   const paySlip = e.target.closest('[data-act="paySlip"]');
   if (paySlip) { openPaySlip(paySlip.dataset.id); return; }
   const paySlipPrint = e.target.closest('[data-act="paySlipPrint"]');
@@ -1539,6 +1543,7 @@ $("#modal").addEventListener("click", e => {
 /* 学员明细里改补课日期：填上扣 1 课时，清空退还 */
 $("#modal").addEventListener("change", e => {
   if (e.target && e.target.id === "allPayMonth") { openAllPayments(e.target.value); return; }
+  if (e.target && e.target.id === "mdMonth") { openMonthDetail(e.target.value); return; }
   const inp = e.target.closest("[data-make-rec]");
   if (inp) { setMakeDate(inp.dataset.makeRec, inp.value); return; }
 });
@@ -2217,8 +2222,9 @@ VIEWS.settings = {
       <button class="btn full pri" data-act="allPayments" style="margin-bottom:10px;">💰 查看 / 打印小朋友交费单</button>
       <button class="btn full" data-act="allRecords" style="margin-bottom:10px;">📜 查看历史点名记录（含已删除学员）</button>
       <div class="field"><label>导出月份</label><input id="expMonth" type="month" value="${sumMonth}"></div>
+      <button class="btn full pri" data-act="monthDetail" style="margin-bottom:8px;">📋 查看 / 导出整月上课明细</button>
       <div class="btn-row" style="margin-bottom:12px;">
-        <button class="btn" data-act="expCsv">📄 导出点名明细</button>
+        <button class="btn" data-act="expCsv">📄 直接导出表格</button>
         <button class="btn" data-act="expJson">💾 导出全部备份</button>
       </div>
       <div class="field"><label>👤 按学员导出上课记录（发给家长查记录）</label>
@@ -2419,25 +2425,90 @@ function openAllRecords(ym){
   const sel = $("#allRecMonth");
   if (sel) sel.addEventListener("change", e => openAllRecords(e.target.value));
 }
+/* 整月上课明细：按学员汇总 序号/学员/课时/学费/上课日期 */
+const monthTitle = ym => {
+  const p = String(ym || "").split("-");
+  return p.length === 2 ? `${p[0]}年${Number(p[1])}月上课明细` : "上课明细";
+};
+const monthRecOf = r => (r.status === "leave" && r.makeDate) ? r.makeDate.slice(0, 7) : String(r.date || "").slice(0, 7);
+const monthDayOf = r => {
+  const d = (r.status === "leave" && r.makeDate) ? r.makeDate : (r.date || "");
+  return String(Number(String(d).slice(8, 10)) || "");
+};
+const csvCell = v => {
+  const s = String(v == null ? "" : v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
+function monthDetailRows(ym) {
+  const groups = {};
+  db.records.forEach(r => {
+    if (!isCharged(r) || monthRecOf(r) !== ym) return;
+    const key = r.sid || "__none";
+    if (!groups[key]) groups[key] = { key, name: "", fee: 100, recs: [] };
+    const g = groups[key];
+    g.recs.push(r);
+    if (r.sname && g.name === "") g.name = r.sname;
+  });
+  return Object.values(groups).map(g => {
+    const st = studentById(g.key);
+    const name = st ? st.name : (g.name || "已删除学员");
+    const fee = st ? (Number(st.fee) || 100) : 100;
+    const recs = g.recs.sort((a, b) => (monthDayOf(a) - monthDayOf(b)));
+    return {
+      name,
+      hours: recs.length,
+      amount: recs.length * fee,
+      days: recs.map(monthDayOf).filter(Boolean).join("、")
+    };
+  }).sort((a, b) => a.name.localeCompare(b.name, "zh"));
+}
 function exportCsv() {
-  const ym = ($("#expMonth") || {}).value || sumMonth;
-  const list = db.records.filter(r => r.date.startsWith(ym)).sort((a, b) => a.date.localeCompare(b.date));
-  if (list.length === 0) { toast("该月份没有点名记录"); return; }
-  const nameOf = id => (studentById(id) || {}).name || (db.records.find(r => r.sid === id && r.sname) || {}).sname || "已删除学员";
-  const clsOf = id => {
-    const st = studentById(id);
-    if (st) return className(st.classId);
-    const r = db.records.find(x => x.sid === id && x.cname);
-    return r ? r.cname : "未分班";
-  };
-  const stat = r => r.status === "attend" ? "到课" : (r.makeDate ? "已补课" : "请假");
-  const lines = [["日期", "学员", "班级", "状态", "补课日期"].join(",")];
-  list.forEach(r => lines.push([r.date, nameOf(r.sid), clsOf(r.sid), stat(r), r.makeDate || ""].join(",")));
-  const total = list.filter(isCharged).length;
-  lines.push("");
-  lines.push(`合计,,,,计课时${total}节（含已补课；请假未补不计）`);
-  download(`${ym}_点名明细.csv`, "\uFEFF" + lines.join("\n"), "text/csv;charset=utf-8");
-  toast("已导出 " + ym + " 点名明细 📄");
+  const ym = ($("#mdMonth") || $("#expMonth") || {}).value || sumMonth;
+  const rows = monthDetailRows(ym);
+  if (rows.length === 0) { toast("该月份没有上课记录"); return; }
+  const title = monthTitle(ym);
+  const lines = [title, ["序号", "学员", "课时", "学费", "上课日期"].join(",")];
+  rows.forEach((x, i) => lines.push([i + 1, x.name, x.hours, x.amount, x.days].map(csvCell).join(",")));
+  download(`${title}.csv`, "\uFEFF" + lines.join("\n"), "text/csv;charset=utf-8");
+  const totalHours = rows.reduce((s, x) => s + x.hours, 0);
+  toast(`已导出「${title}」：${rows.length} 人 / ${totalHours} 课时 ✅`);
+}
+/* 点开即看的整月上课明细表 */
+function openMonthDetail(ym) {
+  const month = ym || ($("#expMonth") || {}).value || sumMonth;
+  const rows = monthDetailRows(month);
+  const title = monthTitle(month);
+  const totalHours = rows.reduce((s, x) => s + x.hours, 0);
+  const totalAmount = rows.reduce((s, x) => s + x.amount, 0);
+  const modal = $("#modal");
+  modal.innerHTML = `
+    <div class="modal-sheet">
+      <div class="ms-head">
+        <h3>📋 ${esc(title)}</h3>
+        <button class="del-x" data-act="modalClose">✕</button>
+      </div>
+      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:10px;">
+        <div class="field" style="margin:0;"><label>选择月份</label><input id="mdMonth" type="month" value="${esc(month)}"></div>
+      </div>
+      <div class="card" style="box-shadow:none;">
+        ${rows.length === 0 ? `<div class="empty" style="box-shadow:none;">该月份没有上课记录</div>` : `
+        <table class="sum-table">
+          <tr><th>序号</th><th>学员</th><th class="num">课时</th><th class="num">学费</th><th>上课日期</th></tr>
+          ${rows.map((x, i) => `
+            <tr>
+              <td>${i + 1}</td>
+              <td>${esc(x.name)}</td>
+              <td class="num"><b>${x.hours}</b> 节</td>
+              <td class="num">¥${x.amount}</td>
+              <td style="font-size:11.5px;line-height:1.6;">${esc(x.days)}</td>
+            </tr>`).join("")}
+          <tr class="total"><td></td><td>合计（${rows.length} 人）</td><td class="num">${totalHours} 节</td><td class="num">¥${totalAmount}</td><td></td></tr>
+        </table>`}
+      </div>
+      <div class="muted" style="margin:8px 2px 12px;font-size:11px;line-height:1.6;">课时 = 到课 + 已补课（请假未补不计）；学费 = 课时 × 每人课时费；上课日期只写几号，补课按补课日期写。</div>
+      ${rows.length > 0 ? `<button class="btn full pri" data-act="expCsv">📄 导出「${esc(title)}」表格</button>` : ""}
+    </div>`;
+  modal.classList.remove("hide");
 }
 /* 按学员导出上课记录：家长要查某孩子记录时用，可选月份，留空导全部 */
 function exportStuCsv() {
