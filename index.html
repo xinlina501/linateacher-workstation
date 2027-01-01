@@ -866,6 +866,16 @@ function show(view) {
   if (v.bind) v.bind();
   window.scrollTo(0, 0);
 }
+/* 弹窗内改了课时/交费/点名后，同步刷新底层页面，避免外面还显示旧数字 */
+function refreshCurrentView() {
+  const v = VIEWS[currentView];
+  if (!v || !content) return;
+  normalizeRemain();
+  const y = window.scrollY || 0;
+  content.innerHTML = v.html();
+  if (v.bind) v.bind();
+  window.scrollTo(0, y);
+}
 
 /* ---------- 首页 ---------- */
 VIEWS.home = {
@@ -886,7 +896,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1242 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1243 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1263,6 +1273,7 @@ function printPaySlip() {
 function openStuDetail(id) {
   const st = studentById(id);
   if (!st) return;
+  refreshCurrentView();
   const mine = db.records.filter(r => r.sid === id).sort((a, b) => (a.makeDate || a.date).localeCompare(b.makeDate || b.date));
   const attend = mine.filter(r => r.status === "attend");
   const leave = mine.filter(r => r.status === "leave");
@@ -1422,7 +1433,7 @@ function setMakeDate(rid, val) {
   toast(val ? "已补课，扣 1 课时 ✅" : "已取消补课，返还 1 课时 ✅");
   openStuDetail(r.sid);
 }
-function closeModal() { $("#modal").classList.add("hide"); }
+function closeModal() { $("#modal").classList.add("hide"); refreshCurrentView(); }
 /* 续费预警名单：点首页预警数字弹出，快速查看需续费学员 */
 function openWarnList() {
   const s = db.settings;
