@@ -886,7 +886,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1241 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1242 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -1016,7 +1016,7 @@ function openStuForm(st) {
   if (st) normalizeRemain();
   $("#fRemain").value = st ? st.remain : 0;
   $("#stuFormNote").textContent = st
-    ? "课时费与剩余课时都以 📖 课时明细为准、自动算出，不能在这里手改；在明细里增删交费课时或点名记录后，这里会同步更新，明细课时删光就跟着清零／显示欠课。"
+    ? "课时费与剩余课时都以 📖 课时明细为准、自动算出，不能在这里手改；在明细里增删交费课时或点名记录后，这里会同步更新，明细课时删光就跟着清零／显示欠课。如历史课时记错，可到 📖 课时明细点「✏️ 改剩余课时」直接校正。"
     : "剩余课时不用填，添加后在 📖 课时明细里「＋ 记一笔交费」，系统会自动算出还剩几节课。";
   $("#stuForm").classList.remove("hide");
   $("#fName").focus();
@@ -1045,7 +1045,7 @@ function saveStu() {
 
 /* 学员课时明细：单独调出 */
 /* ---------- 交费记录（每笔金额、日期、课时都留档） ---------- */
-let payFormOpen = false, payEditPid = "";
+let payFormOpen = false, payEditPid = "", remainFormOpen = false;
 const payList = st => (st && Array.isArray(st.payments)) ? st.payments : [];
 function savePay(sid, pid) {
   const st = studentById(sid);
@@ -1099,6 +1099,32 @@ function savePay(sid, pid) {
   save();
   openStuDetail(sid);
   toast(msg + " ✅");
+}
+/* 手动校正剩余课时：历史课时记错时，在学员明细里直接改成实际剩余节数 */
+function saveManualRemain(sid) {
+  const st = studentById(sid);
+  if (!st) return;
+  const raw = ($("#remainNew") || {}).value;
+  if (raw === "" || raw == null) { toast("请填写剩余课时"); return; }
+  const n = Math.round(parseFloat(raw));
+  if (isNaN(n)) { toast("剩余课时请填数字（欠课填负数，如 -1）"); return; }
+  const used = chargedOf(sid);
+  st.bought = Math.max(0, used + n);
+  normalizeRemain();
+  remainFormOpen = false;
+  save(); openStuDetail(sid);
+  toast(`剩余课时已校正为 ${st.remain < 0 ? "欠 " + (-st.remain) : st.remain} 节，编辑学员里已同步 ✅`);
+}
+function resetManualRemain(sid) {
+  const st = studentById(sid);
+  if (!st) return;
+  const sum = payList(st).reduce((a, p) => a + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0);
+  if (!confirm(`按交费明细重算累计购课为 ${sum} 节？\n手工校正会被清除，剩余课时随之重算。`)) return;
+  st.bought = Math.max(0, sum);
+  normalizeRemain();
+  remainFormOpen = false;
+  save(); openStuDetail(sid);
+  toast(`已按交费明细重算，剩余 ${st.remain} 节 ✅`);
 }
 function delPay(sid, pid) {
   const st = studentById(sid);
@@ -1265,6 +1291,7 @@ function openStuDetail(id) {
   const alignPlan = payAlignPlan(st);
   const payHoursSum = sortedPays.reduce((s, p) => s + ((p.hours && !p.noAdd) ? Number(p.hours) : 0), 0);
   const boughtTotal = Number(st.bought) || 0;
+  const manualAdjust = boughtTotal - payHoursSum;
   const editPay = payEditPid ? pays.find(x => x.id === payEditPid) : null;
   const pfDate = editPay ? (editPay.date || "") : fmtDate(new Date());
   const pfAmount = editPay ? (editPay.amount || "") : "";
@@ -1297,7 +1324,20 @@ function openStuDetail(id) {
         <h3>📖 ${esc(st.name)} · 课时明细</h3>
         <button class="del-x" data-act="modalClose">✕</button>
       </div>
-      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:10px;padding:9px 12px;font-size:12px;color:var(--ink2);line-height:1.7;">📐 累计购课 <b style="color:var(--ink)">${Number(st.bought) || 0}</b> 节 − 已上 <b style="color:var(--ink)">${chargedCnt}</b> 节 = <b style="color:${st.remain < 0 ? "var(--red)" : "var(--ink)"}">${st.remain < 0 ? "欠 " + (-st.remain) + " 节" : "还剩 " + st.remain + " 节"}</b><span style="font-size:10.5px;">（交费后自动更新，不用手填）</span></div>
+      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:8px;padding:9px 12px;font-size:12px;color:var(--ink2);line-height:1.7;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div>📐 累计购课 <b style="color:var(--ink)">${Number(st.bought) || 0}</b> 节 − 已上 <b style="color:var(--ink)">${chargedCnt}</b> 节 = <b style="color:${st.remain < 0 ? "var(--red)" : "var(--ink)"}">${st.remain < 0 ? "欠 " + (-st.remain) + " 节" : "还剩 " + st.remain + " 节"}</b><span style="font-size:10.5px;">（历史课时记错可点右侧直接校正）</span></div>
+        <button class="btn" style="padding:5px 10px;font-size:11.5px;" data-act="remainForm" data-sid="${st.id}">✏️ 改剩余课时</button>
+      </div>
+      ${remainFormOpen ? `
+      <div class="card" style="box-shadow:none;background:var(--pri-soft);margin-bottom:8px;">
+        <div style="font-size:11.5px;line-height:1.7;color:var(--ink2);margin-bottom:8px;">✏️ 直接把剩余课时改成实际节数：当前 <b style="color:var(--ink)">${st.remain < 0 ? "欠 " + (-st.remain) : "剩 " + st.remain}</b> 节。保存后「累计购课」会同步调整，编辑学员里的剩余课时也跟着变；填负数表示欠课（如 -1 表示欠 1 节）。</div>
+        <div class="field" style="margin-bottom:8px;"><label>剩余课时（节）</label><input id="remainNew" type="number" step="1" value="${st.remain}" placeholder="如 12，欠 1 节填 -1"></div>
+        <div class="btn-row" style="margin:0;">
+          <button class="btn pri" data-act="remainSave" data-sid="${st.id}">✅ 保存校正</button>
+          <button class="btn" data-act="remainCancel" data-sid="${st.id}">取消</button>
+        </div>
+      </div>` : ""}
+      ${manualAdjust !== 0 ? `<div style="font-size:11px;line-height:1.6;color:var(--ink2);margin-bottom:8px;padding:6px 10px;border-radius:9px;background:var(--pri-soft);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"><span>含手工校正 <b style="color:var(--ink)">${manualAdjust > 0 ? "+" : ""}${manualAdjust}</b> 节（各笔交费合计 ${payHoursSum} 节）</span><button class="btn" style="padding:3px 8px;font-size:11px;" data-act="remainReset" data-sid="${st.id}">↺ 按交费明细重算</button></div>` : ""}
       <div class="detail-stat">
         <div><b>${st.remain < 0 ? `<span style="color:var(--red)">欠 ${-st.remain} 节</span>` : st.remain}</b><em>${st.remain < 0 ? "欠课时" : "剩余课时"}</em></div>
         <div><b>${chargedCnt}</b><em>已上课</em></div>
@@ -1444,6 +1484,14 @@ $("#modal").addEventListener("click", e => {
   if (paySave) { savePay(paySave.dataset.sid, paySave.dataset.pid || ""); return; }
   const payDel = e.target.closest('[data-act="payDel"]');
   if (payDel) { delPay(payDel.dataset.sid, payDel.dataset.pid); return; }
+  const remainForm = e.target.closest('[data-act="remainForm"]');
+  if (remainForm) { remainFormOpen = true; payFormOpen = false; payEditPid = ""; openStuDetail(remainForm.dataset.sid); return; }
+  const remainCancel = e.target.closest('[data-act="remainCancel"]');
+  if (remainCancel) { remainFormOpen = false; openStuDetail(remainCancel.dataset.sid); return; }
+  const remainSave = e.target.closest('[data-act="remainSave"]');
+  if (remainSave) { saveManualRemain(remainSave.dataset.sid); return; }
+  const remainReset = e.target.closest('[data-act="remainReset"]');
+  if (remainReset) { resetManualRemain(remainReset.dataset.sid); return; }
   const payAlign = e.target.closest('[data-act="payAlign"]');
   if (payAlign) { autoAlignPays(payAlign.dataset.sid); return; }
   const paySlip = e.target.closest('[data-act="paySlip"]');
