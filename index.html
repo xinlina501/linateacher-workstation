@@ -896,7 +896,7 @@ VIEWS.home = {
     <div class="card hello">
       <h1>${greet}，${esc(s.teacher)} <img class="dog-ico" src="${DOG_ICON}" alt="小狗"></h1>
       <p>${now.getMonth() + 1}月${now.getDate()}日 星期${WEEK_CN[now.getDay()]} · 今天也要元气满满地打鼓呀</p>
-      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1246 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
+      <p style="margin-top:4px;font-size:10px;opacity:.55;">版本 v1247 · 已支持云同步（设置页开启），课堂记录可按学员／按班级记</p>
     </div>
 
     <div class="stats">
@@ -2545,15 +2545,23 @@ function makeStuXlsx(sid) {
   const effDate = r => (r.status === "leave" && r.makeDate) ? r.makeDate : (r.date || "");
   const charged = mine.filter(isCharged).sort((a, b) => (effDate(a) || "").localeCompare(effDate(b) || ""));
   const lefts = mine.filter(r => r.status === "leave" && !r.makeDate);
-  /* 与学员明细一致的按每期购课节数分期 */
+  /* 与学员明细一致的按每期购课节数分期：每笔交费紧跟它对应的上课记录 */
   const plan = pays.filter(p => !p.noAdd && (Number(p.hours) || 0) > 0)
-    .map(p => ({ date: p.date || "", hours: Number(p.hours) || 0 }));
+    .map(p => ({ payId: p.id, hours: Number(p.hours) || 0 }));
   const assign = {};
   let pIdx = 0, pUsed = 0;
   charged.forEach(r => {
     while (pIdx < plan.length - 1 && pUsed >= plan[pIdx].hours) { pIdx++; pUsed = 0; }
-    assign[r.id] = pIdx;
+    assign[r.id] = plan.length ? pIdx : -1;
     pUsed++;
+  });
+  const blocks = pays.map((p, i) => {
+    const pi = plan.findIndex(x => x.payId === p.id);
+    return { pay: p, no: i + 1, periodIdx: pi, recs: [] };
+  });
+  charged.forEach(r => {
+    const b = blocks.find(x => x.periodIdx === assign[r.id]) || blocks[blocks.length - 1];
+    if (b) b.recs.push(r);
   });
   const total = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const fee = Number(st.fee) || 100;
@@ -2566,29 +2574,27 @@ function makeStuXlsx(sid) {
     grid.push(cells); sty.push(styles); if (merge) merges.push(grid.length - 1);
   };
   const full = (text, style) => push([text, "", "", "", ""], [style, style, style, style, style], true);
-  const head = (cells) => push(cells, [2, 2, 2, 2, 2], false);
 
   full(`${st.name} · 上课与交费明细`, 1);
   full(`班级：${cls} ｜ 课时费：¥${fee}/节 ｜ 第一次交费：${pays.length ? pays[0].date : "—"}`, 0);
   full(`累计购课 ${bought} 节 ｜ 已上 ${charged.length} 节 ｜ ${remain < 0 ? "欠 " + (-remain) : "还剩 " + remain} 节 ｜ 累计交费 ¥${total}`, 4);
+  push(["交费 / 节次", "日期", "金额 / 类型", "购课 / 期数", "备注"], [2, 2, 2, 2, 2], false);
 
-  full(`一、交费记录（共 ${pays.length} 次）`, 2);
-  head(["次序", "交费日期", "金额（元）", "购买课时", "备注"]);
-  pays.forEach((p, i) => {
+  blocks.forEach(b => {
+    const p = b.pay;
     const hs = (p.hours && !p.noAdd) ? Number(p.hours) : 0;
-    push([`第 ${i + 1} 次`, p.date || "", Number(p.amount) || 0, hs > 0 ? `${hs} 节` : "仅记金额",
-      `${p.note || ""}${p.noAdd ? (p.note ? " · " : "") + "补录" : ""}`], [0, 0, 0, 0, 3], false);
+    push([`第 ${b.no} 次交费`, p.date || "", Number(p.amount) || 0,
+      hs > 0 ? `购 ${hs} 节` : "仅记金额",
+      `${p.note || ""}${p.noAdd ? (p.note ? " · " : "") + "补录" : ""}`], [2, 2, 2, 2, 2], false);
+    b.recs.sort((a, c) => (effDate(a) || "").localeCompare(effDate(c) || ""));
+    b.recs.forEach(r => {
+      const isMake = r.status === "leave" && !!r.makeDate;
+      push([`第 ${charged.indexOf(r) + 1} 课时`, effDate(r), isMake ? "补课" : "到课",
+        b.periodIdx >= 0 ? `第 ${b.periodIdx + 1} 期` : "未分期",
+        isMake ? `原请假 ${r.date}` : ""], [0, 0, 0, 0, 3], false);
+    });
   });
-  push(["合计", `共 ${pays.length} 次`, total, `${bought} 节`, ""], [4, 4, 4, 4, 4], false);
-
-  push(["", "", "", "", ""], [0, 0, 0, 0, 0], false);
-  full(`二、上课记录（按上课先后，共 ${charged.length} 节）`, 2);
-  head(["节次", "上课日期", "类型", "所属期数", "备注"]);
-  charged.forEach((r, i) => {
-    const isMake = r.status === "leave" && !!r.makeDate;
-    push([`第 ${i + 1} 课时`, effDate(r), isMake ? "补课" : "到课",
-      `第 ${(assign[r.id] || 0) + 1} 期`, isMake ? `原请假 ${r.date}` : ""], [0, 0, 0, 0, 3], false);
-  });
+  push(["合计", `共 ${pays.length} 次交费`, total, `共购 ${bought} 节`, `已上 ${charged.length} 节`], [4, 4, 4, 4, 4], false);
   full(`第一节课：${charged.length ? effDate(charged[0]) : "—"} ｜ 最后一节课：${charged.length ? effDate(charged[charged.length - 1]) : "—"} ｜ 共 ${charged.length} 节`, 4);
   if (lefts.length) {
     full(`另有 ${lefts.length} 次请假未补课（不计课时）：${lefts.map(r => r.date).join("、")}`, 0);
@@ -2596,7 +2602,7 @@ function makeStuXlsx(sid) {
 
   const rowsXml = grid.map((r, ri) => {
     const rn = ri + 1;
-    const ht = ri === 0 ? ' ht="34" customHeight="1"' : (ri === 3 ? ' ht="24" customHeight="1"' : "");
+    const ht = ri === 0 ? ' ht="34" customHeight="1"' : "";
     const cells = r.map((v, ci) => {
       if (merges.includes(ri) && ci > 0) return "";
       const ref = "ABCDE"[ci] + rn;
@@ -2610,7 +2616,7 @@ function makeStuXlsx(sid) {
   const mergeXml = merges.map(ri => `<mergeCell ref="A${ri + 1}:E${ri + 1}"/>`).join("");
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<cols><col min="1" max="1" width="12" customWidth="1"/><col min="2" max="2" width="16" customWidth="1"/><col min="3" max="3" width="13" customWidth="1"/><col min="4" max="4" width="14" customWidth="1"/><col min="5" max="5" width="26" customWidth="1"/></cols>
+<cols><col min="1" max="1" width="14" customWidth="1"/><col min="2" max="2" width="16" customWidth="1"/><col min="3" max="3" width="13" customWidth="1"/><col min="4" max="4" width="14" customWidth="1"/><col min="5" max="5" width="26" customWidth="1"/></cols>
 <sheetData>${rowsXml}</sheetData>
 <mergeCells count="${merges.length}">${mergeXml}</mergeCells>
 </worksheet>`;
